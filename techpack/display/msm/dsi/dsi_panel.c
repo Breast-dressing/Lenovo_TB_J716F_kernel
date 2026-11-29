@@ -710,6 +710,21 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
+	/*
+	 * One line per transfer for the first few hundred updates, enough to
+	 * cover a slider drag. It shows the level as it leaves the driver and
+	 * whether the transfer itself succeeded, which separates a wrong
+	 * count from a command the panel never took.
+	 */
+	{
+		static int wr_dbg;
+
+		if (wr_dbg < 300) {
+			wr_dbg++;
+			DSI_INFO("bl send %u, rc %d\n", bl_lvl, (int)rc);
+		}
+	}
+
 	return rc;
 }
 
@@ -4528,6 +4543,32 @@ int dsi_panel_enable(struct dsi_panel *panel)
 		       panel->name, rc);
 	else
 		panel->panel_initialized = true;
+
+	/*
+	 * The on command leaves the panel at 0x53 = 0x28, normal mode with
+	 * smooth dimming enabled. In that mode 0x51 does not set the level,
+	 * it sets a ramp target, and the panel walks towards it. The
+	 * brightness service sends a new target on every frame while a slider
+	 * moves, so each ramp is restarted before it lands and the backlight
+	 * wobbles between the two. Switch to 0x20, the same normal mode with
+	 * dimming off, once per enable: the level then applies immediately and
+	 * the last request is what the panel ends up showing.
+	 */
+	if (panel->panel_initialized) {
+		u8 ctrl = 0x20;
+		int rc2;
+
+		rc2 = mipi_dsi_dcs_write(&panel->mipi_device,
+					 MIPI_DCS_WRITE_CONTROL_DISPLAY,
+					 &ctrl, sizeof(ctrl));
+		if (rc2 < 0)
+			DSI_DEBUG("[%s] failed to turn dimming off, rc=%d\n",
+				  panel->name, rc2);
+
+		/* the on command rewrote 0x51, the level is unknown again */
+		panel->bl_config.bl_level_done = 0xffffffff;
+	}
+
 	DSI_INFO("%s: panel on\n",__func__);
 	mutex_unlock(&panel->panel_lock);
 	return rc;
