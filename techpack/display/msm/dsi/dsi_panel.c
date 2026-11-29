@@ -8,6 +8,9 @@
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 #include <linux/pwm.h>
+#include <linux/workqueue.h>
+#include <linux/ktime.h>
+#include <linux/jiffies.h>
 #include <video/mipi_display.h>
 
 #include "dsi_panel.h"
@@ -659,8 +662,17 @@ static int dsi_panel_dcs_set_display_brightness_c2(struct mipi_dsi_device *dsi,
 */
 
 
-static int dsi_panel_update_backlight(struct dsi_panel *panel,
-	u32 bl_lvl, u8 hbm)
+/*
+ * One display frame is about 16 ms, and the panel spends a few of them
+ * walking its own dimming ramp to a level it was given. Space the writes
+ * out so a ramp gets a chance to finish instead of being restarted by the
+ * next request.
+ */
+#define DSI_BL_MIN_INTERVAL_NS	33000000LL	/* 30 Hz */
+
+static void dsi_panel_bl_trail_work(struct work_struct *work);
+
+static int dsi_panel_bl_dcs_write(struct dsi_panel *panel, u32 bl_lvl)
 {
 	int rc = 0;
 	struct mipi_dsi_device *dsi;
@@ -671,9 +683,8 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	 * controller restarts its ramp every time that byte is written, which
 	 * is why a brightness ramp stuttered while the slider moved. The
 	 * vendor driver writes 0x53 once from the on command and never again
-	 * from here, so do the same and leave HBM out of this path.
+	 * from here.
 	 */
-	(void)hbm;
 
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
@@ -727,6 +738,74 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	}
 
 	return rc;
+}
+
+static int dsi_panel_update_backlight(struct dsi_panel *panel,
+	u32 bl_lvl, u8 hbm)
+{
+	struct dsi_backlight_config *bl;
+	s64 now, left;
+	int rc;
+
+	(void)hbm;
+	if (!panel)
+		return -EINVAL;
+
+	bl = &panel->bl_config;
+	now = ktime_get_ns();
+
+	/*
+	 * Too soon after the last write: remember the level and let the
+	 * trailing work push it once the panel has had time to move. Without
+	 * this the request the user ends on can be the one that gets skipped.
+	 */
+	if (bl->bl_sent_ns && bl_lvl != bl->bl_sent_level &&
+	    now - bl->bl_sent_ns < DSI_BL_MIN_INTERVAL_NS) {
+		bl->bl_trail_level = bl_lvl;
+
+		left = DSI_BL_MIN_INTERVAL_NS - (now - bl->bl_sent_ns);
+		if (!bl->bl_trail_armed) {
+			bl->bl_trail_armed = true;
+			schedule_delayed_work(&bl->bl_trail_work,
+					      nsecs_to_jiffies(left) + 1);
+		}
+
+		return 0;
+	}
+
+	rc = dsi_panel_bl_dcs_write(panel, bl_lvl);
+	if (!rc) {
+		bl->bl_sent_level = bl_lvl;
+		bl->bl_sent_ns = now;
+	}
+
+	return rc;
+}
+
+static void dsi_panel_bl_trail_work(struct work_struct *work)
+{
+	struct dsi_backlight_config *bl = container_of(work,
+			struct dsi_backlight_config, bl_trail_work.work);
+	struct dsi_panel *panel = container_of(bl, struct dsi_panel, bl_config);
+	u32 lvl;
+
+	/*
+	 * The caller of the last write holds panel_lock, so this cannot run
+	 * between the check and the transfer of a level that is already on
+	 * its way out.
+	 */
+	mutex_lock(&panel->panel_lock);
+
+	bl->bl_trail_armed = false;
+	lvl = bl->bl_trail_level;
+
+	if (dsi_panel_initialized(panel) && lvl != bl->bl_sent_level &&
+	    !dsi_panel_bl_dcs_write(panel, lvl)) {
+		bl->bl_sent_level = lvl;
+		bl->bl_sent_ns = ktime_get_ns();
+	}
+
+	mutex_unlock(&panel->panel_lock);
 }
 
 static int dsi_panel_update_pwm_backlight(struct dsi_panel *panel,
@@ -874,6 +953,7 @@ static int dsi_panel_bl_register(struct dsi_panel *panel)
 		rc = dsi_panel_wled_register(panel, bl);
 		break;
 	case DSI_BACKLIGHT_DCS:
+		INIT_DELAYED_WORK(&bl->bl_trail_work, dsi_panel_bl_trail_work);
 		break;
 	case DSI_BACKLIGHT_EXTERNAL:
 		break;
@@ -3559,6 +3639,9 @@ error:
 
 void dsi_panel_put(struct dsi_panel *panel)
 {
+	if (panel->bl_config.type == DSI_BACKLIGHT_DCS)
+		cancel_delayed_work_sync(&panel->bl_config.bl_trail_work);
+
 	drm_panel_remove(&panel->drm_panel);
 
 	/* free resources allocated for ESD check */
@@ -4607,6 +4690,16 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	if (!panel) {
 		DSI_ERR("invalid params\n");
 		return -EINVAL;
+	}
+
+	/*
+	 * Drop any level still waiting for its turn; it belongs to a screen
+	 * that is about to be turned off. Cancelled before panel_lock is
+	 * taken, the work takes it too.
+	 */
+	if (panel->bl_config.type == DSI_BACKLIGHT_DCS) {
+		cancel_delayed_work_sync(&panel->bl_config.bl_trail_work);
+		panel->bl_config.bl_trail_armed = false;
 	}
 
 	mutex_lock(&panel->panel_lock);
