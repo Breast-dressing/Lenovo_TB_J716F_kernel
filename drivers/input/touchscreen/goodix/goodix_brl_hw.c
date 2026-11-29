@@ -261,6 +261,125 @@ static int brl_power_on(struct goodix_ts_core *cd, bool on)
 	return ret;
 }
 
+/*
+ * Phoenix configuration mailbox
+ *
+ * The controller keeps a three byte command block at misc->cmd_addr. To load a
+ * configuration the host waits for the idle mark 0xff, pushes
+ * {0x80,0x00,0x80}, waits for 0x82, drops the block through the buffer window,
+ * pushes {0x83,0x00,0x7d} and waits for 0xff again. That is exactly the
+ * sequence the vendor kernel runs on 0x8040/0x8050. Until the block is
+ * accepted the controller sits idle: the panel keeps showing, but it never
+ * reports another touch.
+ */
+#define PHX_MBOX_IDLE			0xff
+#define PHX_MBOX_CONFIG			0x80
+#define PHX_MBOX_READY			0x82
+#define PHX_MBOX_APPLY			0x83
+#define PHX_MBOX_APPLY_TAIL		0x7d
+
+static int phoenix_mbox_wait(struct goodix_ts_core *cd, u8 expect,
+			     int tries, int delay_us)
+{
+	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
+	u8 val;
+	int i, ret;
+
+	for (i = 0; i < tries; i++) {
+		ret = cd->hw_ops->read(cd, misc->cmd_addr, &val, 1);
+		if (!ret && val == expect)
+			return 0;
+		usleep_range(delay_us, delay_us + 100);
+	}
+
+	return -ETIMEDOUT;
+}
+
+static int phoenix_send_config(struct goodix_ts_core *cd, u8 *cfg, int len)
+{
+	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
+	u8 block[3] = { PHX_MBOX_CONFIG, 0x00, PHX_MBOX_CONFIG };
+	int ret;
+
+	ret = phoenix_mbox_wait(cd, PHX_MBOX_IDLE, 20, 10000);
+	if (ret) {
+		ts_err("phoenix: controller busy, config not sent");
+		return ret;
+	}
+
+	ret = cd->hw_ops->write(cd, misc->cmd_addr, block, sizeof(block));
+	if (ret) {
+		ts_err("phoenix: failed start config download");
+		return ret;
+	}
+
+	usleep_range(3000, 3100);
+	ret = phoenix_mbox_wait(cd, PHX_MBOX_READY, 20, 3000);
+	if (ret) {
+		ts_err("phoenix: no download window, config not sent");
+		return ret;
+	}
+
+	ret = cd->hw_ops->write(cd, misc->fw_buffer_addr, cfg, len);
+	if (ret) {
+		ts_err("phoenix: failed write config block");
+		return ret;
+	}
+
+	block[0] = PHX_MBOX_APPLY;
+	block[1] = 0x00;
+	block[2] = PHX_MBOX_APPLY_TAIL;
+	ret = cd->hw_ops->write(cd, misc->cmd_addr, block, sizeof(block));
+	if (ret) {
+		ts_err("phoenix: failed apply config block");
+		return ret;
+	}
+
+	ret = phoenix_mbox_wait(cd, PHX_MBOX_IDLE, 10, 10000);
+	if (ret) {
+		ts_err("phoenix: config apply not acknowledged");
+		return ret;
+	}
+
+	return 0;
+}
+
+/*
+ * The chip asks for its configuration with a non touch frame whose status byte
+ * is zero, and raises the request flag in misc->cmd_reply_addr. The vendor
+ * driver answers it inside the interrupt path, so a reset of the controller
+ * (its own watchdog, a firmware assert, a late power cycle) still recovers.
+ * Our port used to drop these frames on the floor, which left the controller
+ * waiting forever and the panel dead until the next reboot.
+ */
+static void phoenix_answer_config_request(struct goodix_ts_core *cd)
+{
+	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
+	struct goodix_ic_config *cfg = cd->ic_configs[CONFIG_TYPE_NORMAL];
+	u8 req = 0;
+
+	if (cd->hw_ops->read(cd, misc->cmd_reply_addr, &req, 1)) {
+		ts_debug("phoenix: cannot read config request flag");
+		return;
+	}
+
+	if (req != 1) {
+		ts_debug("phoenix: no config request pending (%u)", req);
+		return;
+	}
+
+	if (!cfg || cfg->len <= 0)
+		ts_err("phoenix: config requested but none is loaded");
+	else if (phoenix_send_config(cd, cfg->data, cfg->len))
+		ts_err("phoenix: config download failed");
+	else
+		ts_info("phoenix: config accepted, %d bytes", cfg->len);
+
+	req = 0;
+	if (cd->hw_ops->write(cd, misc->cmd_reply_addr, &req, 1))
+		ts_debug("phoenix: failed clear config request");
+}
+
 #define GOODIX_SLEEP_CMD	0x84
 int brl_suspend(struct goodix_ts_core *cd)
 {
@@ -288,11 +407,15 @@ int brl_resume(struct goodix_ts_core *cd)
 {
 	/*
 	 * A reset would drop Phoenix back to its boot handshake, and this port
-	 * does not push the vendor config afterwards. Leave the controller
-	 * alone: it never stopped scanning.
+	 * does not push the vendor config on every wakeup. Leave the controller
+	 * alone: it never stopped scanning. If something did reset it behind
+	 * our back it will have raised the config request flag, so check it
+	 * once and reload the block in that case.
 	 */
-	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		phoenix_answer_config_request(cd);
 		return 0;
+	}
 
 	return cd->hw_ops->reset(cd, GOODIX_NORMAL_RESET_DELAY_MS);
 }
@@ -573,6 +696,10 @@ static int brl_send_config(struct goodix_ts_core *cd, u8 *cfg, int len)
 			len, misc->fw_buffer_max_len);
 		return -EINVAL;
 	}
+
+	/* Phoenix has its own mailbox flow, not the Berlin command frame */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		return phoenix_send_config(cd, cfg, len);
 
 	tmp_buf = kzalloc(len, GFP_KERNEL);
 	if (!tmp_buf)
@@ -1357,9 +1484,9 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 		}
 
 		if (id >= GOODIX_MAX_TOUCH) {
+			/* the vendor parser stops at the first bogus slot */
 			ts_debug("phoenix: invalid finger id %u", id);
-			pts += BYTES_PER_POINT;
-			continue;
+			break;
 		}
 
 		goodix_swap_coords(cd, &x, &y);
@@ -1386,6 +1513,8 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	u8 buf[PHX_EVENT_HEAD_LEN + PHX_EVENT_PEN_EXTRA_LEN +
 	       BYTES_PER_POINT * GOODIX_MAX_TOUCH + PHX_EVENT_CHECKSUM_LEN];
+	static unsigned long last_jiffy;
+	static unsigned int gap_logs;
 	static int trace_cnt;
 	int touch_num, head_len, rec_len, sum;
 	int ret, i;
@@ -1398,6 +1527,20 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 		return ret;
 	}
 
+	/*
+	 * Keep one line for the first frame after a longer pause. It tells
+	 * whether the controller still raises interrupts at all once the panel
+	 * stops answering, which is the only thing the log cannot show
+	 * otherwise.
+	 */
+	if (last_jiffy && time_after(jiffies, last_jiffy + 2 * HZ) &&
+	    gap_logs < 10) {
+		gap_logs++;
+		ts_info("phoenix: first frame after %u ms, %*ph",
+			jiffies_to_msecs(jiffies - last_jiffy), 8, buf);
+	}
+	last_jiffy = jiffies;
+
 	if (trace_cnt < 5) {
 		trace_cnt++;
 		ts_info("phoenix event %*ph", 16, buf);
@@ -1406,6 +1549,10 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 	if (!(buf[0] & GOODIX_TOUCH_EVENT)) {
 		/* request/gesture frame: nothing to hand to the input layer */
 		ts_debug("phoenix: non touch frame %*ph", 4, buf);
+		if (!(buf[1] & 0x20) && !buf[1]) {
+			ts_info("phoenix: controller asks for config");
+			phoenix_answer_config_request(cd);
+		}
 		return 0;
 	}
 

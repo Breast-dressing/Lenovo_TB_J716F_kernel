@@ -2341,18 +2341,21 @@ int goodix_drm_notifier_callback(struct notifier_block *self,unsigned long event
 {
 	struct goodix_ts_core *core_data =container_of(self, struct goodix_ts_core, fb_notifier);
 	struct fb_event *fb_event = data;
-	ts_info("goodix_drm_notifier_callback");
+
 	if (fb_event && fb_event->data && core_data) {
 		int *blank = fb_event->data;
 		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_POWERDOWN)
+			if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
+				ts_info("drm: panel power down");
 				goodix_ts_suspend(core_data);
+			}
 
 			/* before fb blank */
 		} else if (event == DRM_PANEL_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_UNBLANK)
-
+			if (*blank == DRM_PANEL_BLANK_UNBLANK) {
+				ts_info("drm: panel unblank");
 				goodix_ts_resume(core_data);
+			}
 			//queue_delayed_work(core_data->resume_workqueue,&core_data->resume_work,msecs_to_jiffies(0));
 		}
 	}

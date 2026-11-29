@@ -13,6 +13,7 @@
 #include <linux/platform_device.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
+#include <linux/jiffies.h>
 #include <linux/completion.h>
 #include <linux/of_irq.h>
 #ifdef CONFIG_OF

@@ -326,7 +326,15 @@ static int gsx_gesture_before_resume(struct goodix_ts_core *cd,
 	const struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
 
 	disable_irq_wake(cd->irq);
-	hw_ops->reset(cd, GOODIX_NORMAL_RESET_DELAY_MS);
+
+	/*
+	 * A raw reset drops a Phoenix controller back to its boot handshake:
+	 * it stops scanning and waits for a configuration block. brl_resume()
+	 * knows that and only re-checks the request flag there, while it still
+	 * resets Berlin parts exactly as before.
+	 */
+	if (hw_ops->resume)
+		hw_ops->resume(cd);
 
 	return EVT_CANCEL_RESUME;
 }
