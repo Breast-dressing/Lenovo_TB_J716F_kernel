@@ -1334,13 +1334,20 @@ static int goodix_parse_dt(struct device_node *node,
 	ts_info("get irq-gpio[%d] from dt", r);
 	board_data->irq_gpio = r;
 
+	/*
+	 * TB-J716F: the stock devicetree for this panel does not describe an
+	 * avdd enable GPIO at all (the analogue rail is always on), so the
+	 * property has to be optional. Treating it as mandatory aborts the
+	 * whole probe with -EINVAL before the controller is ever touched.
+	 */
 	r = of_get_named_gpio(node, "goodix,avdd-en-gpio",0);
-	if (r < 0){
-		ts_err("invalid avdden-gpio in dt: %d",r);
-		return -EINVAL;
+	if (r < 0) {
+		ts_info("no avdden-gpio in dt: %d, keep analogue rail always on", r);
+		board_data->avdden_gpio = -1;
+	} else {
+		ts_info("get avdden-gpio[%d] from dt",r);
+		board_data->avdden_gpio = r;
 	}
-	ts_info("get avdden-gpio[%d] from dt",r);
-	board_data->avdden_gpio = r;
 
 	r = of_property_read_u32(node, "goodix,irq-flags",
 			&board_data->irq_flags);
@@ -2597,10 +2604,20 @@ static int goodix_later_init_thread(void *data)
 		goto err_out;
 	}
 
-	ret = goodix_do_fw_update(cd->ic_configs[CONFIG_TYPE_NORMAL],
-			UPDATE_MODE_BLOCK | UPDATE_MODE_SRC_REQUEST);
-	if (ret)
-		ts_err("failed do fw update");
+	/*
+	 * Phoenix firmware upgrade goes through a different ISP flow than the
+	 * Berlin family (no fw_state/fw_buffer window in the cfg map we get).
+	 * The vendor driver also skips it when pid/vid already match, so keep
+	 * the existing firmware and boot straight into normal mode.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		ts_info("phoenix: fw update skipped");
+	else {
+		ret = goodix_do_fw_update(cd->ic_configs[CONFIG_TYPE_NORMAL],
+				UPDATE_MODE_BLOCK | UPDATE_MODE_SRC_REQUEST);
+		if (ret)
+			ts_err("failed do fw update");
+	}
 	/* setp3: get fw version and ic_info
 	 * at this step we believe that the ic is in normal mode,
 	 * if the version info is invalid there must have some
