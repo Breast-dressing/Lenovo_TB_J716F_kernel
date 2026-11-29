@@ -2441,17 +2441,16 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 		&val);
 	if (rc) {
 		/*
-		 * The brightness service on this port runs on a 12 bit scale:
-		 * it hands us values like 880, which the old 255 default then
-		 * multiplied by eight. That overran the panel level and wrapped
-		 * it several times across the slider, so brightness rose and
-		 * fell instead of ramping and the bottom of the range sat at
-		 * zero. The panel level itself stays at bl-max-level, the
-		 * mapping in sde scales one into the other.
+		 * This is the scale of backlight requests, i.e. the value the
+		 * framework writes into sysfs. It is not the panel level: the
+		 * mapping below divides by this and multiplies by bl-max-level.
+		 * 255 is what the brightness service on this port uses, the
+		 * captured ramp steps by two in 0..255 and the driver multiplies
+		 * them by eight into the 2047 panel range.
 		 */
-		DSI_DEBUG("[%s] brightness-max-level unspecified, using 4095\n",
+		DSI_DEBUG("[%s] brightness-max-level unspecified, using 255\n",
 			 panel->name);
-		panel->bl_config.brightness_max_level = 4095;
+		panel->bl_config.brightness_max_level = 255;
 	} else {
 		panel->bl_config.brightness_max_level = val;
 	}

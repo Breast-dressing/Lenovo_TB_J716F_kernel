@@ -103,16 +103,16 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 		bl_lvl = 1;
 
 	/*
-	 * The last few steps of the slider land below the point where this
-	 * panel lights up at all, which reads as a black screen. Hold the
-	 * floor at roughly 1.5% of the range; only a real blank or suspend
+	 * The bottom of the slider maps to a level where this panel emits
+	 * nothing at all, which reads as a black screen at the lowest step.
+	 * Hold the floor at 3% of the range; only a real blank or a suspend
 	 * still sends zero.
 	 */
 	if (!power_off) {
 		u32 min_visible;
 
 		min_visible = max(display->panel->bl_config.bl_min_level,
-				  display->panel->bl_config.bl_max_level / 64);
+				  display->panel->bl_config.bl_max_level * 3 / 100);
 		if (bl_lvl < min_visible)
 			bl_lvl = min_visible;
 	}

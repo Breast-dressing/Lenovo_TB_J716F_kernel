@@ -200,6 +200,7 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	struct dsi_panel *panel;
 	u32 bl_scale, bl_scale_sv;
 	u64 bl_temp;
+	static int dbg_rewind;
 	int rc = 0;
 
 	if (dsi_display == NULL || dsi_display->panel == NULL)
@@ -226,16 +227,22 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	}
 
 	/*
-	 * A large step between two consecutive requests means the user space
-	 * brightness curve jumped instead of ramping. It never happens while a
-	 * slider moves normally, so keep the line for the odd case.
+	 * A ramp from the brightness service only ever steps by a few levels,
+	 * so anything else is worth one line. A backward step is the shape of
+	 * a wrap: the level passes the panel maximum and restarts from below,
+	 * which the eye sees as the backlight dropping while the slider rises.
 	 */
-	if (panel->bl_config.bl_level_done != 0xffffffff &&
-	    (bl_lvl > panel->bl_config.bl_level_done ?
-	     bl_lvl - panel->bl_config.bl_level_done :
-	     panel->bl_config.bl_level_done - bl_lvl) > 256)
-		DSI_INFO("backlight jump %u -> %u\n",
-			 panel->bl_config.bl_level_done, bl_lvl);
+	if (panel->bl_config.bl_level_done != 0xffffffff) {
+		u32 prev = panel->bl_config.bl_level_done;
+		u32 delta = bl_lvl > prev ? bl_lvl - prev : prev - bl_lvl;
+
+		if (delta > 256)
+			DSI_INFO("backlight jump %u -> %u\n", prev, bl_lvl);
+		else if (bl_lvl + 64 < prev && dbg_rewind < 20) {
+			dbg_rewind++;
+			DSI_INFO("backlight rewind %u -> %u\n", prev, bl_lvl);
+		}
+	}
 
 	panel->bl_config.bl_level = bl_lvl;
 
