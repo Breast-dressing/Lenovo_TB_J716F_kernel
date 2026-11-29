@@ -2610,6 +2610,20 @@ static int goodix_send_ic_config(struct goodix_ts_core *cd, int type)
 		return 0;
 	}
 
+	/*
+	 * Phoenix does not use the Berlin command frame (state/ack/len/cmd) to
+	 * download a config: the vendor driver handshakes on 0x8040 with a
+	 * 0xff status byte and pushes the block through 0x8000. The cfg map we
+	 * read back does not describe that window, so downloading here would
+	 * only write garbage. The panel ships with its config burned in, so
+	 * keep it and go straight to normal mode.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		ts_info("phoenix: keep factory config, skip download of 0x%x",
+			config_id);
+		return 0;
+	}
+
 	ts_info("try send config, id=0x%x", config_id);
 	return cd->hw_ops->send_config(cd, cfg->data, cfg->len);
 }
