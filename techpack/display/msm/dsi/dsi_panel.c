@@ -710,18 +710,19 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
-	/*
-	 * One line per transfer for the first few hundred updates, enough to
-	 * cover a slider drag. It shows the level as it leaves the driver and
-	 * whether the transfer itself succeeded, which separates a wrong
-	 * count from a command the panel never took.
-	 */
-	{
-		static int wr_dbg;
+	DSI_DEBUG("bl send %u, rc %d\n", bl_lvl, rc);
 
-		if (wr_dbg < 300) {
-			wr_dbg++;
-			DSI_INFO("bl send %u, rc %d\n", bl_lvl, (int)rc);
+	/*
+	 * The bottom of the slider is where the panel goes dark on this unit,
+	 * so report the level actually handed to the controller while it is
+	 * down there. Capped, a slider drag hits it a few dozen times.
+	 */
+	if (bl_lvl < 80) {
+		static int low_dbg;
+
+		if (low_dbg < 24) {
+			low_dbg++;
+			DSI_INFO("bl low %u, rc %d\n", bl_lvl, rc);
 		}
 	}
 
@@ -2431,8 +2432,6 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 
 	panel->bl_config.bl_scale = MAX_BL_SCALE_LEVEL;
 	panel->bl_config.bl_scale_sv = MAX_SV_BL_SCALE_LEVEL;
-	/* nothing pushed yet, so the first level always reaches the panel */
-	panel->bl_config.bl_level_done = 0xffffffff;
 
 	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-bl-min-level", &val);
 	if (rc) {
@@ -2483,6 +2482,14 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 	panel->bl_config.bl_inverted_dbv = utils->read_bool(utils->data,
 		"qcom,mdss-dsi-bl-inverted-dbv");
 
+	DSI_INFO("[%s] bl type %d, level %u..%u, request scale %u, dcs subtype 0x%x, inverted %d\n",
+		 panel->name, panel->bl_config.type,
+		 panel->bl_config.bl_min_level,
+		 panel->bl_config.bl_max_level,
+		 panel->bl_config.brightness_max_level,
+		 panel->bl_config.bl_dcs_subtype,
+		 panel->bl_config.bl_inverted_dbv);
+
 	if (panel->bl_config.type == DSI_BACKLIGHT_PWM) {
 		rc = dsi_panel_parse_bl_pwm_config(panel);
 		if (rc) {
@@ -2494,8 +2501,7 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 
 	panel->bl_config.en_gpio = utils->get_named_gpio(utils->data,
 					      "qcom,platform-bklight-en-gpio",
-					      0);
-	if (!gpio_is_valid(panel->bl_config.en_gpio)) {
+					      0);	if (!gpio_is_valid(panel->bl_config.en_gpio)) {
 		if (panel->bl_config.en_gpio == -EPROBE_DEFER) {
 			DSI_DEBUG("[%s] failed to get bklt gpio, rc=%d\n",
 					panel->name, rc);
@@ -4544,31 +4550,6 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	else
 		panel->panel_initialized = true;
 
-	/*
-	 * The on command leaves the panel at 0x53 = 0x28, normal mode with
-	 * smooth dimming enabled. In that mode 0x51 does not set the level,
-	 * it sets a ramp target, and the panel walks towards it. The
-	 * brightness service sends a new target on every frame while a slider
-	 * moves, so each ramp is restarted before it lands and the backlight
-	 * wobbles between the two. Switch to 0x20, the same normal mode with
-	 * dimming off, once per enable: the level then applies immediately and
-	 * the last request is what the panel ends up showing.
-	 */
-	if (panel->panel_initialized) {
-		u8 ctrl = 0x20;
-		int rc2;
-
-		rc2 = mipi_dsi_dcs_write(&panel->mipi_device,
-					 MIPI_DCS_WRITE_CONTROL_DISPLAY,
-					 &ctrl, sizeof(ctrl));
-		if (rc2 < 0)
-			DSI_DEBUG("[%s] failed to turn dimming off, rc=%d\n",
-				  panel->name, rc2);
-
-		/* the on command rewrote 0x51, the level is unknown again */
-		panel->bl_config.bl_level_done = 0xffffffff;
-	}
-
 	DSI_INFO("%s: panel on\n",__func__);
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -4590,6 +4571,27 @@ int dsi_panel_post_enable(struct dsi_panel *panel)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_POST_ON cmds, rc=%d\n",
 		       panel->name, rc);
 		goto error;
+	}
+
+	/*
+	 * 0x53 must be programmed after the whole command sequence: the on and
+	 * post-on sets both leave it at 0x28 (normal mode, panel smooth
+	 * dimming on), so anything written earlier is overwritten again.
+	 *
+	 * With dimming on, 0x51 is only a ramp target and every write restarts
+	 * the ramp, so a level sent once per frame never lands: the backlight
+	 * hovers wherever the last restart left it, which is the flicker and
+	 * the "stops on the wrong level" seen while dragging. 0x20 is the same
+	 * normal mode with dimming off, where 0x51 applies immediately.
+	 */
+	{
+		u8 ctrl = 0x20;
+		int rc2;
+
+		rc2 = mipi_dsi_dcs_write(&panel->mipi_device,
+					 MIPI_DCS_WRITE_CONTROL_DISPLAY,
+					 &ctrl, sizeof(ctrl));
+		DSI_INFO("[%s] dimming off rc=%d\n", panel->name, rc2);
 	}
 error:
 	mutex_unlock(&panel->panel_lock);

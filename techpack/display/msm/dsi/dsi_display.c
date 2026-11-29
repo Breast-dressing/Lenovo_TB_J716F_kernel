@@ -200,7 +200,6 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	struct dsi_panel *panel;
 	u32 bl_scale, bl_scale_sv;
 	u64 bl_temp;
-	static int dbg_rewind;
 	int rc = 0;
 
 	if (dsi_display == NULL || dsi_display->panel == NULL)
@@ -214,36 +213,6 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		goto error;
 	}
 
-	/*
-	 * Every update costs a DSI core clock enable/disable pair and a command
-	 * transfer, and the brightness HAL repeats the same level for one slider
-	 * move. Skip a level the panel already shows, unless HBM still has to be
-	 * left.
-	 */
-	if (panel->bl_config.bl_level_done == bl_lvl && !hbm &&
-	    !panel->bl_config.hbm_on) {
-		rc = 0;
-		goto error;
-	}
-
-	/*
-	 * A ramp from the brightness service only ever steps by a few levels,
-	 * so anything else is worth one line. A backward step is the shape of
-	 * a wrap: the level passes the panel maximum and restarts from below,
-	 * which the eye sees as the backlight dropping while the slider rises.
-	 */
-	if (panel->bl_config.bl_level_done != 0xffffffff) {
-		u32 prev = panel->bl_config.bl_level_done;
-		u32 delta = bl_lvl > prev ? bl_lvl - prev : prev - bl_lvl;
-
-		if (delta > 256)
-			DSI_INFO("backlight jump %u -> %u\n", prev, bl_lvl);
-		else if (bl_lvl + 64 < prev && dbg_rewind < 20) {
-			dbg_rewind++;
-			DSI_INFO("backlight rewind %u -> %u\n", prev, bl_lvl);
-		}
-	}
-
 	panel->bl_config.bl_level = bl_lvl;
 
 	/* scale backlight */
@@ -252,6 +221,23 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 
 	bl_scale_sv = panel->bl_config.bl_scale_sv;
 	bl_temp = (u32)bl_temp * bl_scale_sv / MAX_SV_BL_SCALE_LEVEL;
+
+	/*
+	 * A scale below full range is the only reason a requested level lands
+	 * dimmer than the panel can show, so report it once instead of on
+	 * every frame of a slider drag.
+	 */
+	if ((bl_scale != MAX_BL_SCALE_LEVEL ||
+	     bl_scale_sv != MAX_SV_BL_SCALE_LEVEL)) {
+		static bool scale_logged;
+
+		if (!scale_logged) {
+			scale_logged = true;
+			DSI_INFO("bl scale %u/%u, sv %u/%u\n", bl_scale,
+				 MAX_BL_SCALE_LEVEL, bl_scale_sv,
+				 MAX_SV_BL_SCALE_LEVEL);
+		}
+	}
 
 	DSI_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_lvl = %u\n",
 		bl_scale, bl_scale_sv, (u32)bl_temp);
@@ -266,8 +252,6 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp, hbm);
 	if (rc)
 		DSI_ERR("unable to set backlight\n");
-	else if (!hbm)
-		panel->bl_config.bl_level_done = bl_lvl;
 
 	rc = dsi_display_clk_ctrl(dsi_display->dsi_clk_handle,
 			DSI_CORE_CLK, DSI_CLK_OFF);

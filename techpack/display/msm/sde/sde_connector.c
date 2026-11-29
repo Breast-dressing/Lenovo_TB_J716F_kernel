@@ -102,21 +102,6 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	if (!bl_lvl && brightness)
 		bl_lvl = 1;
 
-	/*
-	 * The bottom of the slider maps to a level where this panel emits
-	 * nothing at all, which reads as a black screen at the lowest step.
-	 * Hold the floor at 3% of the range; only a real blank or a suspend
-	 * still sends zero.
-	 */
-	if (!power_off) {
-		u32 min_visible;
-
-		min_visible = max(display->panel->bl_config.bl_min_level,
-				  display->panel->bl_config.bl_max_level * 3 / 100);
-		if (bl_lvl < min_visible)
-			bl_lvl = min_visible;
-	}
-
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
 		return 0;
@@ -631,11 +616,11 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 		bl_config->bl_level);
 
 	/*
-	 * Do not push the level from here: this runs in the commit thread while
-	 * the display is being prepared, and a DSI transfer at that point can
-	 * stall the commit. Only a level that arrived while the panel was off
-	 * has to go out now, everything else is applied by the backlight device
-	 * update once the frame is up.
+	 * Only a level queued while the panel was off has to be pushed from
+	 * here. A level written by the brightness device is already on its way
+	 * to the panel, and sending the copy this thread is holding would race
+	 * it: the commit thread runs ahead of the brightness write, so the
+	 * panel would see old, new, old, new and the backlight would flicker.
 	 */
 	if (c_conn->unset_bl_level) {
 		rc = c_conn->ops.set_backlight(&c_conn->base,
