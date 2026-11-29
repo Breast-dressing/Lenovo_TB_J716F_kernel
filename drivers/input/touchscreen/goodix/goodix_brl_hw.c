@@ -425,19 +425,28 @@ static void phx_heartbeat(struct work_struct *work)
 	u8 flag = 0xee, st = 0xee;
 	int rf = -1, rs = -1;
 
-	if (!cd || cd->init_stage < CORE_INIT_STAGE2)
+	if (!cd || cd->init_stage < CORE_INIT_STAGE2) {
+		ts_info("phoenix hb: core not ready (cd %px stage %d)",
+			cd, cd ? cd->init_stage : -1);
 		goto restart;
+	}
 
 	misc = &cd->ic_info.misc;
-	rf = cd->hw_ops->read(cd, misc->cmd_reply_addr, &flag, 1);
-	rs = cd->hw_ops->read(cd, misc->touch_data_addr, &st, 1);
 
-	ts_info("phoenix hb: irq %u frame %u touch %u pts %u rel %u | drop nt%u cnt%u tail%u ck%u req%u rderr%u | flag %02x st %02x (%d/%d) | idle %u ms",
+	/*
+	 * Counters first, on their own line: if the probe read below ever
+	 * wedges the bus, this line has already reached the log.
+	 */
+	ts_info("phoenix hb: irq %u frame %u touch %u pts %u rel %u | drop nt%u cnt%u tail%u ck%u req%u rderr%u | idle %u ms",
 		cd->irq_trig_cnt, phx.frames, phx.touch, phx.points,
 		phx.released, phx.drop_non_touch, phx.drop_count,
 		phx.drop_tail, phx.drop_checksum, phx.requests,
-		phx.read_err, flag, st, rf, rs,
-		jiffies_to_msecs(jiffies - phx.last_irq));
+		phx.read_err, jiffies_to_msecs(jiffies - phx.last_irq));
+
+	rf = cd->hw_ops->read(cd, misc->cmd_reply_addr, &flag, 1);
+	rs = cd->hw_ops->read(cd, misc->touch_data_addr, &st, 1);
+	ts_info("phoenix hb: probe flag %02x st %02x (%d/%d)",
+		flag, st, rf, rs);
 
 	/*
 	 * Same reaction the vendor driver has to a request frame: the
@@ -1542,55 +1551,129 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 #define PHX_EVENT_PEN_EXTRA_LEN		4
 #define PHX_EVENT_CHECKSUM_LEN		2
 
+/*
+ * The first byte of a point is not a slot index. It is the contact id the
+ * controller hands out for the lifetime of one finger: it stays put while
+ * that finger sits on the panel and it goes up by one for every new contact
+ * (0, 1, 2, ... 14, ...), so it runs past GOODIX_MAX_TOUCH after a dozen taps.
+ * The vendor parser indexes its slot array with that byte and stops at the
+ * first id >= 10, which is exactly why the panel goes deaf after a while:
+ * the frames still arrive, they are just thrown away.
+ *
+ * Stock never notices because it hard resets the controller on every
+ * unblank, which zeroes the counter. This port leaves Phoenix alone, so keep
+ * a translation table instead and hand the input layer a stable slot.
+ */
+#define PHX_ID_FREE			0xff
+
+static u8 phx_slot_id[GOODIX_MAX_TOUCH];	/* raw id sitting in each slot */
+static bool phx_slot_map_ready;
+
+static void phx_slot_map_init(void)
+{
+	memset(phx_slot_id, PHX_ID_FREE, sizeof(phx_slot_id));
+	phx_slot_map_ready = true;
+}
+
+/* slot holding this raw id, -1 when it is not tracked yet */
+static int phx_slot_find(u8 raw)
+{
+	int i;
+
+	for (i = 0; i < GOODIX_MAX_TOUCH; i++)
+		if (phx_slot_id[i] == raw)
+			return i;
+
+	return -1;
+}
+
+static int phx_slot_alloc(u8 raw)
+{
+	int i;
+
+	for (i = 0; i < GOODIX_MAX_TOUCH; i++) {
+		if (phx_slot_id[i] == PHX_ID_FREE) {
+			phx_slot_id[i] = raw;
+			return i;
+		}
+	}
+
+	return -1;
+}
+
+static void phx_slot_release(int slot)
+{
+	if (slot >= 0 && slot < GOODIX_MAX_TOUCH)
+		phx_slot_id[slot] = PHX_ID_FREE;
+}
+
 static void phoenix_parse_finger(struct goodix_ts_core *cd,
 				 struct goodix_touch_data *touch_data,
 				 const u8 *pts, int touch_num)
 {
 	static int trace_cnt;
-	unsigned int id, x, y, w;
-	int i;
+	bool seen[GOODIX_MAX_TOUCH] = { false };
+	unsigned int raw, x, y, w;
+	int i, slot;
+
+	if (!phx_slot_map_ready)
+		phx_slot_map_init();
 
 	for (i = 0; i < touch_num; i++) {
-		/*
-		 * The vendor parser takes the whole first byte as the slot id
-		 * and rejects anything >= GOODIX_MAX_TOUCH, so the id really is
-		 * a plain 0..9 value here.
-		 */
-		id = pts[0];
+		raw = pts[0];
 
 		x = le16_to_cpup((__le16 *)(pts + 1));
 		y = le16_to_cpup((__le16 *)(pts + 3));
 		w = le16_to_cpup((__le16 *)(pts + 5));
 
-		if (trace_cnt < 8) {
-			trace_cnt++;
-			ts_info("phoenix point id %u x %u y %u w %u",
-				id, x, y, w);
-		}
-
-		if (id >= GOODIX_MAX_TOUCH) {
-			/* the vendor parser stops at the first bogus slot */
-			ts_debug("phoenix: invalid finger id %u", id);
-			break;
-		}
-
-		goodix_swap_coords(cd, &x, &y);
-
 		if (!w) {
+			/* lift: free the slot this contact was using */
+			slot = phx_slot_find(raw);
+			if (slot >= 0) {
+				seen[slot] = true;
+				phx_slot_release(slot);
+			}
 			phx.released++;
-			touch_data->coords[id].status = TS_RELEASE;
 			pts += BYTES_PER_POINT;
 			continue;
 		}
 
+		slot = phx_slot_find(raw);
+		if (slot < 0)
+			slot = phx_slot_alloc(raw);
+		if (slot < 0) {
+			/* all ten slots busy: drop the extra finger */
+			phx.drop_count++;
+			break;
+		}
+		seen[slot] = true;
+
+		goodix_swap_coords(cd, &x, &y);
+
+		if (trace_cnt < 8) {
+			trace_cnt++;
+			ts_info("phoenix point id %u -> slot %d x %u y %u w %u",
+				raw, slot, x, y, w);
+		}
+
 		phx.points++;
-		touch_data->coords[id].status = TS_TOUCH;
-		touch_data->coords[id].x = x;
-		touch_data->coords[id].y = y;
-		touch_data->coords[id].w = w;
+		touch_data->coords[slot].status = TS_TOUCH;
+		touch_data->coords[slot].x = x;
+		touch_data->coords[slot].y = y;
+		touch_data->coords[slot].w = w;
 		touch_data->touch_num++;
 		pts += BYTES_PER_POINT;
 	}
+
+	/*
+	 * Slots the controller no longer reports belong to contacts that ended
+	 * without a lift frame; drop their mapping so the next contact can use
+	 * them. The coordinates themselves are already zeroed by the caller,
+	 * which the input layer reads as "released".
+	 */
+	for (i = 0; i < GOODIX_MAX_TOUCH; i++)
+		if (!seen[i])
+			phx_slot_release(i);
 }
 
 static int phoenix_event_handler(struct goodix_ts_core *cd,
