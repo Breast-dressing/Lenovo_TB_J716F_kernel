@@ -41,6 +41,9 @@
 #define GOODIX_IC_INFO_ADDR_BRA		0x10068
 #define GOODIX_IC_INFO_ADDR			0x10070
 
+/* Phoenix (gt7386/gt738x): everything sits in the 0x8000 window */
+#define GOODIX_PHOENIX_VERSION_ADDR	0x8240
+
 extern struct goodix_ts_core *cd_next;
 
 enum brl_request_code {
@@ -221,9 +224,14 @@ static int brl_power_on(struct goodix_ts_core *cd, bool on)
 		//usleep_range(3000, 3100);
 		ret = regulator_enable(cd->avdd);
 		if (ret) {
-			//regulator_disable(cd->iovdd);
-			ts_err("Failed to enable avdd:%d", ret);
-			return ret;
+			/*
+			 * TB-J716F: the analogue rail is already up when the
+			 * bootloader hands over, so a refused enable() must not
+			 * abort the probe. If the chip really is unpowered the
+			 * reads below fail and dev_confirm() says so explicitly.
+			 */
+			ts_err("Failed to enable avdd:%d, assuming rail already up",
+					ret);
 		}
 		ts_info("regulator enable SUCCESS");
 		usleep_range(15000, 15100);
@@ -292,6 +300,16 @@ static int brl_dev_confirm(struct goodix_ts_core *cd)
 	int retry = GOODIX_RETRY_3;
 	u8 tx_buf[8] = {0};
 	u8 rx_buf[8] = {0};
+
+	/*
+	 * Phoenix does not implement the Berlin bootoption handshake at
+	 * 0x10000 (its register window sits at 0x8000). There is nothing to
+	 * confirm, the chip answers on its command register once cfg is sent.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		ts_info("phoenix: skip bootoption handshake");
+		return 0;
+	}
 
 	memset(tx_buf, DEV_CONFIRM_VAL, sizeof(tx_buf));
 	while (retry--) {
@@ -671,6 +689,44 @@ static int brl_read_version(struct goodix_ts_core *cd,
 	u8 buf[sizeof(struct goodix_fw_version)] = {0};
 	u8 temp_pid[8] = {0};
 
+	/*
+	 * Phoenix keeps its version block at version_base (0x8240 in the
+	 * vendor cfg): PID at +0, VID at +4, sensor id at +0x0a. It is not
+	 * the packed goodix_fw_version layout used by Berlin.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		/* the cfg bin is not parsed yet on the first call: fall back to
+		 * the fixed Phoenix version block address */
+		u16 base = cd->ic_regs.version_addr ? cd->ic_regs.version_addr
+						   : GOODIX_PHOENIX_VERSION_ADDR;
+		u8 phx_pid[8] = {0};
+		u8 phx_vid[4] = {0};
+		u8 phx_sid = 0;
+
+		ret = hw_ops->read(cd, base, phx_pid, sizeof(phx_pid));
+		if (ret) {
+			ts_err("phoenix: failed read pid, %d", ret);
+			return ret;
+		}
+		ret = hw_ops->read(cd, base + 4, phx_vid, sizeof(phx_vid));
+		if (ret) {
+			ts_err("phoenix: failed read vid, %d", ret);
+			return ret;
+		}
+		ret = hw_ops->read(cd, base + 0x0a, &phx_sid, 1);
+		if (ret) {
+			ts_err("phoenix: failed read sensor id, %d", ret);
+			return ret;
+		}
+		memcpy(version->patch_pid, phx_pid, sizeof(phx_pid));
+		memcpy(version->patch_vid, phx_vid, sizeof(phx_vid));
+		version->sensor_id = phx_sid & 0x0f;
+		ts_info("phoenix pid:%s vid:%*ph sensor_id:%d",
+			phx_pid, (int)sizeof(phx_vid), phx_vid,
+			version->sensor_id);
+		return 0;
+	}
+
 	if (cd->bus->ic_type == IC_TYPE_BERLIN_A)
 		fw_addr = FW_VERSION_INFO_ADDR_BRA;
 	else
@@ -919,6 +975,20 @@ static int brl_get_ic_info(struct goodix_ts_core *cd,
 	u32 ic_addr;
 	u8 afe_data[GOODIX_IC_INFO_MAX_LEN] = {0};
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
+
+	/*
+	 * Phoenix has no self describing ic_info block. goodix_get_reg_and_cfg()
+	 * already populated cd->ic_info.misc from goodix_cfg_group.bin, so there
+	 * is nothing to read from the chip here.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		if (!cd->ic_regs.valid) {
+			ts_err("phoenix: cfg regs not parsed yet");
+			return -EINVAL;
+		}
+		ts_info("phoenix: ic info taken from cfg bin");
+		return 0;
+	}
 
 	if (cd->bus->ic_type == IC_TYPE_BERLIN_A)
 		ic_addr = GOODIX_IC_INFO_ADDR_BRA;

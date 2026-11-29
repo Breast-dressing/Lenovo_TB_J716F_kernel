@@ -73,7 +73,27 @@ enum IC_TYPE_ID {
 	IC_TYPE_YELLOWSTONE,
 	IC_TYPE_BERLIN_A,
 	IC_TYPE_BERLIN_B,
-	IC_TYPE_BERLIN_D
+	IC_TYPE_BERLIN_D,
+	IC_TYPE_PHOENIX,
+	IC_TYPE_PHOENIX_A
+};
+
+/*
+ * Register map taken from the cfg-group bin delivered by the vendor.
+ * Phoenix family ICs (gt738x/gt7386) do not expose the self-describing
+ * ic_info block used by the Berlin family, so every register address has
+ * to come from goodix_cfg_group.bin instead of a hard coded constant.
+ */
+struct goodix_ts_ic_regs {
+	u16 cmd_addr;
+	u16 cmd_reply_addr;
+	u16 fw_state_addr;
+	u16 fw_buffer_addr;
+	u16 touch_data_addr;
+	u16 esd_addr;
+	u16 version_addr;
+	u16 cfg_addr;
+	u8 valid;
 };
 
 enum GOODIX_IC_CONFIG_TYPE {
@@ -468,6 +488,7 @@ struct goodix_ts_core {
 	struct platform_device *pdev;
 	struct goodix_fw_version fw_version;
 	struct goodix_ic_info ic_info;
+	struct goodix_ts_ic_regs ic_regs;
 	struct goodix_bus_interface *bus;
 	struct goodix_ts_board_data board_data;
 	struct goodix_ts_hw_ops *hw_ops;
@@ -478,6 +499,7 @@ struct goodix_ts_core {
 
 	/* every pointer of this array represent a kind of config */
 	struct goodix_ic_config *ic_configs[GOODIX_MAX_CONFIG_GROUP];
+	struct regulator *vdd;
 	struct regulator *avdd;
 	struct regulator *iovdd;
 

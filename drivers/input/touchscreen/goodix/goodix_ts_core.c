@@ -1629,6 +1629,35 @@ static int goodix_ts_power_init(struct goodix_ts_core *core_data)
 	int ret = 0;
 
 	ts_info("Power init");
+
+	/*
+	 * TB-J716F: the panel is fed by three rails, vdd (pm8150a_l1),
+	 * vddio (pm8150_l14) and avdd (pm8150_l13). The stock driver enables
+	 * vdd before it touches the controller; without it the chip never
+	 * answers on I2C. devm_regulator_get() falls back to a dummy regulator
+	 * when the supply is absent, so boards that only define avdd keep
+	 * working. Both rails stay enabled for the lifetime of the driver.
+	 */
+	core_data->vdd = devm_regulator_get(dev, "vdd");
+	if (IS_ERR(core_data->vdd)) {
+		ts_info("no vdd regulator: %ld", PTR_ERR(core_data->vdd));
+		core_data->vdd = NULL;
+	} else if (core_data->vdd) {
+		ret = regulator_enable(core_data->vdd);
+		ts_info("regulator vdd enable %s (%d)",
+				ret ? "FAILED" : "SUCCESS", ret);
+	}
+
+	core_data->iovdd = devm_regulator_get(dev, "vddio");
+	if (IS_ERR(core_data->iovdd)) {
+		ts_info("no vddio regulator: %ld", PTR_ERR(core_data->iovdd));
+		core_data->iovdd = NULL;
+	} else if (core_data->iovdd) {
+		ret = regulator_enable(core_data->iovdd);
+		ts_info("regulator vddio enable %s (%d)",
+				ret ? "FAILED" : "SUCCESS", ret);
+	}
+
 	if (strlen(ts_bdata->avdd_name)) {
 		core_data->avdd = devm_regulator_get(dev,
 				ts_bdata->avdd_name);
@@ -1640,13 +1669,20 @@ static int goodix_ts_power_init(struct goodix_ts_core *core_data)
 		}
 	} else {
 		ts_info("Avdd name is NULL");
-	}
-	ret =regulator_set_voltage(core_data->avdd, 3000000, 3000000);
-	if(ret !=0){
-		ts_err("set: Failed to set avdd: %d\n", ret);
+		return 0;
 	}
 
-	return ret;
+	/*
+	 * pm8150_l13 carries no voltage constraints in the J716F devicetree,
+	 * so the regulator core rejects every set_voltage() with -EINVAL even
+	 * though the rail already sits at the level programmed by the
+	 * bootloader. Failing probe over that is pointless: just enable it.
+	 */
+	ret = regulator_set_voltage(core_data->avdd, 3000000, 3000000);
+	if (ret)
+		ts_info("avdd level fixed at boot (set_voltage: %d), continuing", ret);
+
+	return 0;
 }
 
 /**
