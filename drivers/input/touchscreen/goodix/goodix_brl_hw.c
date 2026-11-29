@@ -1335,18 +1335,16 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 				 const u8 *pts, int touch_num)
 {
 	static int trace_cnt;
-	unsigned int id, st, x, y, w;
+	unsigned int id, x, y, w;
 	int i;
 
 	for (i = 0; i < touch_num; i++) {
 		/*
-		 * The slot id lives in the high nibble; the low nibble is the
-		 * point status. Treating the whole byte as the id made every
-		 * single finger frame look like "id 10" and get thrown away,
-		 * so the panel reported nothing most of the time.
+		 * The vendor parser takes the whole first byte as the slot id
+		 * and rejects anything >= GOODIX_MAX_TOUCH, so the id really is
+		 * a plain 0..9 value here.
 		 */
-		id = (pts[0] >> 4) & 0x0f;
-		st = pts[0] & 0x0f;
+		id = pts[0];
 
 		x = le16_to_cpup((__le16 *)(pts + 1));
 		y = le16_to_cpup((__le16 *)(pts + 3));
@@ -1354,8 +1352,8 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 
 		if (trace_cnt < 20) {
 			trace_cnt++;
-			ts_info("phoenix point id %u st %u x %u y %u w %u",
-				id, st, x, y, w);
+			ts_info("phoenix point id %u x %u y %u w %u",
+				id, x, y, w);
 		}
 
 		if (id >= GOODIX_MAX_TOUCH) {
@@ -1507,14 +1505,19 @@ static int brl_after_event_handler(struct goodix_ts_core *cd)
 {
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
-	u8 sync_clean = 0;
+	u16 sync_clean = 0;
 
-	/* Phoenix clears its event block on read, do not poke the registers */
+	/*
+	 * The vendor driver writes two zero bytes to the event block on every
+	 * interrupt, success or not. Without that the controller keeps the
+	 * frame latched: every interrupt reads back the same stale status and
+	 * the panel appears to freeze, then catches up seconds later.
+	 */
 	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
-		return 0;
+		return hw_ops->write(cd, misc->touch_data_addr,
+				     (u8 *)&sync_clean, sizeof(sync_clean));
 
-	return hw_ops->write(cd, misc->touch_data_addr,
-		&sync_clean, 1);
+	return hw_ops->write(cd, misc->touch_data_addr, (u8 *)&sync_clean, 1);
 }
 
 #define GOODIX_CMD_RAWDATA	2
