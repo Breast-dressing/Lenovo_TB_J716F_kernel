@@ -664,6 +664,7 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 {
 	int rc = 0;
 	struct mipi_dsi_device *dsi;
+	u8 payload[2];
 
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
@@ -675,7 +676,38 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (panel->bl_config.bl_inverted_dbv)
 		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
 
-	rc = mipi_dsi_dcs_set_display_brightness(dsi, bl_lvl, hbm);
+	/*
+	 * 0x53 selects the brightness mode, it does not carry the level. The
+	 * panel restarts its dimming ramp whenever it is written, so push it
+	 * only when HBM actually turns on or off. Rewriting it for every step
+	 * of a brightness ramp is what made the backlight wobble while the
+	 * slider moved.
+	 */
+	if (hbm && !panel->bl_config.hbm_on) {
+		u8 hbm_on = 0xE0;
+
+		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+					&hbm_on, sizeof(hbm_on));
+		if (rc < 0)
+			return rc;
+		panel->bl_config.hbm_on = true;
+	} else if (!hbm && panel->bl_config.hbm_on) {
+		u8 hbm_off = 0x28;	/* normal mode, smooth dimming on */
+
+		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+					&hbm_off, sizeof(hbm_off));
+		if (rc < 0)
+			return rc;
+		panel->bl_config.hbm_on = false;
+	}
+
+	if (hbm)
+		return 0;
+
+	payload[0] = bl_lvl & 0xff;
+	payload[1] = bl_lvl >> 8;
+	rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+				payload, sizeof(payload));
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
@@ -2384,6 +2416,8 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 
 	panel->bl_config.bl_scale = MAX_BL_SCALE_LEVEL;
 	panel->bl_config.bl_scale_sv = MAX_SV_BL_SCALE_LEVEL;
+	/* nothing pushed yet, so the first level always reaches the panel */
+	panel->bl_config.bl_level_done = 0xffffffff;
 
 	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-bl-min-level", &val);
 	if (rc) {

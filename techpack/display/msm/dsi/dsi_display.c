@@ -213,6 +213,18 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		goto error;
 	}
 
+	/*
+	 * Every update costs a DSI core clock enable/disable pair and a command
+	 * transfer, and the brightness HAL repeats the same level for one slider
+	 * move. Skip a level the panel already shows, unless HBM still has to be
+	 * left.
+	 */
+	if (panel->bl_config.bl_level_done == bl_lvl && !hbm &&
+	    !panel->bl_config.hbm_on) {
+		rc = 0;
+		goto error;
+	}
+
 	panel->bl_config.bl_level = bl_lvl;
 
 	/* scale backlight */
@@ -222,7 +234,7 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	bl_scale_sv = panel->bl_config.bl_scale_sv;
 	bl_temp = (u32)bl_temp * bl_scale_sv / MAX_SV_BL_SCALE_LEVEL;
 
-	DSI_INFO("bl_scale = %u, bl_scale_sv = %u, bl_lvl = %u\n",
+	DSI_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_lvl = %u\n",
 		bl_scale, bl_scale_sv, (u32)bl_temp);
 	rc = dsi_display_clk_ctrl(dsi_display->dsi_clk_handle,
 			DSI_CORE_CLK, DSI_CLK_ON);
@@ -235,6 +247,8 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp, hbm);
 	if (rc)
 		DSI_ERR("unable to set backlight\n");
+	else if (!hbm)
+		panel->bl_config.bl_level_done = bl_lvl;
 
 	rc = dsi_display_clk_ctrl(dsi_display->dsi_clk_handle,
 			DSI_CORE_CLK, DSI_CLK_OFF);

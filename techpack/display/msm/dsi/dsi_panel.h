@@ -119,10 +119,12 @@ struct dsi_backlight_config {
 	u32 bl_max_level;
 	u32 brightness_max_level;
 	u32 bl_level;
+	u32 bl_level_done;	/* last level actually sent to the panel */
 	u32 bl_scale;
 	u32 bl_scale_sv;
 	bool bl_inverted_dbv;
 	u32 bl_dcs_subtype;
+	bool hbm_on;
 
 	int en_gpio;
 	/* PWM params */
