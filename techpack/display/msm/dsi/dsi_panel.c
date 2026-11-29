@@ -4572,27 +4572,6 @@ int dsi_panel_post_enable(struct dsi_panel *panel)
 		       panel->name, rc);
 		goto error;
 	}
-
-	/*
-	 * 0x53 must be programmed after the whole command sequence: the on and
-	 * post-on sets both leave it at 0x28 (normal mode, panel smooth
-	 * dimming on), so anything written earlier is overwritten again.
-	 *
-	 * With dimming on, 0x51 is only a ramp target and every write restarts
-	 * the ramp, so a level sent once per frame never lands: the backlight
-	 * hovers wherever the last restart left it, which is the flicker and
-	 * the "stops on the wrong level" seen while dragging. 0x20 is the same
-	 * normal mode with dimming off, where 0x51 applies immediately.
-	 */
-	{
-		u8 ctrl = 0x20;
-		int rc2;
-
-		rc2 = mipi_dsi_dcs_write(&panel->mipi_device,
-					 MIPI_DCS_WRITE_CONTROL_DISPLAY,
-					 &ctrl, sizeof(ctrl));
-		DSI_INFO("[%s] dimming off rc=%d\n", panel->name, rc2);
-	}
 error:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
