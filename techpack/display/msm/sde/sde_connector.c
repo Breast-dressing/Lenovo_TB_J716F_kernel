@@ -591,7 +591,9 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 	bl_config = &dsi_display->panel->bl_config;
 
 	if (!c_conn->allow_bl_update) {
-		c_conn->unset_bl_level = bl_config->bl_level;
+		/* keep the level the user picked while the panel was off */
+		if (!c_conn->unset_bl_level)
+			c_conn->unset_bl_level = bl_config->bl_level;
 		return 0;
 	}
 
@@ -606,9 +608,19 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 	SDE_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_level = %u\n",
 		bl_config->bl_scale, bl_config->bl_scale_sv,
 		bl_config->bl_level);
-	rc = c_conn->ops.set_backlight(&c_conn->base,
-			dsi_display, bl_config->bl_level, 0);
-	c_conn->unset_bl_level = 0;
+
+	/*
+	 * Do not push the level from here: this runs in the commit thread while
+	 * the display is being prepared, and a DSI transfer at that point can
+	 * stall the commit. Only a level that arrived while the panel was off
+	 * has to go out now, everything else is applied by the backlight device
+	 * update once the frame is up.
+	 */
+	if (c_conn->unset_bl_level) {
+		rc = c_conn->ops.set_backlight(&c_conn->base,
+				dsi_display, bl_config->bl_level, 0);
+		c_conn->unset_bl_level = 0;
+	}
 
 	return rc;
 }
