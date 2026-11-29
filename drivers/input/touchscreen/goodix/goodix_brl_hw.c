@@ -266,6 +266,16 @@ int brl_suspend(struct goodix_ts_core *cd)
 {
 	struct goodix_ts_cmd sleep_cmd;
 
+	/*
+	 * The sleep command is a Berlin frame. Phoenix would either ignore it
+	 * or misread it, and the panel is left to run in this port, so simply
+	 * keep the controller awake while the display is off.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		ts_debug("phoenix: keep controller running on suspend");
+		return 0;
+	}
+
 	sleep_cmd.cmd = GOODIX_SLEEP_CMD;
 	sleep_cmd.len = 4;
 	if (cd->hw_ops->send_cmd(cd, &sleep_cmd))
@@ -276,6 +286,14 @@ int brl_suspend(struct goodix_ts_core *cd)
 
 int brl_resume(struct goodix_ts_core *cd)
 {
+	/*
+	 * A reset would drop Phoenix back to its boot handshake, and this port
+	 * does not push the vendor config afterwards. Leave the controller
+	 * alone: it never stopped scanning.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		return 0;
+
 	return cd->hw_ops->reset(cd, GOODIX_NORMAL_RESET_DELAY_MS);
 }
 
@@ -410,6 +428,18 @@ static int brl_send_cmd(struct goodix_ts_core *cd,
 	struct goodix_ts_cmd cmd_ack;
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
+
+	/*
+	 * Phoenix has its own mailbox protocol on 0x8040 (the vendor driver
+	 * polls for a 0xff status byte and pushes blocks through the 0x8000
+	 * window with read back confirmation). Writing a Berlin frame there
+	 * leaves the controller in an undefined state, and nothing this board
+	 * needs goes through that path, so refuse instead of corrupting it.
+	 */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX) {
+		ts_debug("phoenix: no berlin frame commands");
+		return 0;
+	}
 
 	cmd->state = 0;
 	cmd->ack = 0;
@@ -1279,6 +1309,132 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 	return 0;
 }
 
+/*
+ * Phoenix (gt7386/gt738x) reports its events in its own layout, which is not
+ * the Berlin one above:
+ *
+ *	[flags][status][point]...[point][checksum:2]
+ *
+ * flags bit7 marks a touch frame, status keeps the number of active points in
+ * the low nibble (bit5 flags a pen frame, which carries four more head bytes),
+ * and every point is eight bytes wide:
+ *
+ *	[id][x:le16][y:le16][w:le16][reserved]
+ *
+ * The record closes with a two byte checksum: every byte from status on has to
+ * add up to zero.
+ */
+#define PHX_EVENT_HEAD_LEN		2
+#define PHX_EVENT_PEN_EXTRA_LEN		4
+#define PHX_EVENT_CHECKSUM_LEN		2
+
+static void phoenix_parse_finger(struct goodix_ts_core *cd,
+				 struct goodix_touch_data *touch_data,
+				 const u8 *pts, int touch_num)
+{
+	unsigned int id, x, y, w;
+	int i;
+
+	for (i = 0; i < touch_num; i++) {
+		id = pts[0];
+		if (id >= GOODIX_MAX_TOUCH) {
+			ts_info("phoenix: invalid finger id %d", id);
+			pts += BYTES_PER_POINT;
+			continue;
+		}
+
+		x = le16_to_cpup((__le16 *)(pts + 1));
+		y = le16_to_cpup((__le16 *)(pts + 3));
+		w = le16_to_cpup((__le16 *)(pts + 5));
+		goodix_swap_coords(cd, &x, &y);
+
+		if (!w) {
+			touch_data->coords[id].status = TS_RELEASE;
+			pts += BYTES_PER_POINT;
+			continue;
+		}
+
+		touch_data->coords[id].status = TS_TOUCH;
+		touch_data->coords[id].x = x;
+		touch_data->coords[id].y = y;
+		touch_data->coords[id].w = w;
+		touch_data->touch_num++;
+		pts += BYTES_PER_POINT;
+	}
+}
+
+static int phoenix_event_handler(struct goodix_ts_core *cd,
+				 struct goodix_ts_event *ts_event)
+{
+	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
+	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
+	u8 buf[PHX_EVENT_HEAD_LEN + PHX_EVENT_PEN_EXTRA_LEN +
+	       BYTES_PER_POINT * GOODIX_MAX_TOUCH + PHX_EVENT_CHECKSUM_LEN];
+	static int trace_cnt;
+	int touch_num, head_len, rec_len, sum;
+	int ret, i;
+
+	memset(ts_event, 0, sizeof(*ts_event));
+
+	ret = hw_ops->read(cd, misc->touch_data_addr, buf, 16);
+	if (ret) {
+		ts_debug("phoenix: failed read event");
+		return ret;
+	}
+
+	if (trace_cnt < 5) {
+		trace_cnt++;
+		ts_info("phoenix event %*ph", 16, buf);
+	}
+
+	if (!(buf[0] & GOODIX_TOUCH_EVENT)) {
+		/* request/gesture frame: nothing to hand to the input layer */
+		ts_debug("phoenix: non touch frame %*ph", 4, buf);
+		return 0;
+	}
+
+	touch_num = buf[1] & 0x0F;
+	if (touch_num > GOODIX_MAX_TOUCH) {
+		ts_info("phoenix: bogus point count %d", touch_num);
+		return -EINVAL;
+	}
+
+	head_len = PHX_EVENT_HEAD_LEN;
+	if (buf[1] & 0x20)	/* pen frame: four more head bytes */
+		head_len += PHX_EVENT_PEN_EXTRA_LEN;
+
+	rec_len = head_len + touch_num * BYTES_PER_POINT +
+		  PHX_EVENT_CHECKSUM_LEN;
+	if (rec_len > sizeof(buf))
+		return -EINVAL;
+
+	if (rec_len > 16) {
+		ret = hw_ops->read(cd, misc->touch_data_addr + 16, buf + 16,
+				   rec_len - 16);
+		if (ret) {
+			ts_debug("phoenix: failed read event tail");
+			return ret;
+		}
+	}
+
+	for (sum = 0, i = 1; i < rec_len; i++)
+		sum += buf[i];
+	if (sum & 0xFF) {
+		ts_debug("phoenix: bad checksum %*ph", rec_len, buf);
+		return -EINVAL;
+	}
+
+	/* this board has no pen digitizer, only report fingers */
+	if (buf[1] & 0x20)
+		return 0;
+
+	/* even a frame without points has to be forwarded so the slots lift */
+	ts_event->event_type = EVENT_TOUCH;
+	phoenix_parse_finger(cd, &ts_event->touch_data, buf + head_len,
+			     touch_num);
+	return 0;
+}
+
 static int brl_event_handler(struct goodix_ts_core *cd,
 			 struct goodix_ts_event *ts_event)
 {
@@ -1288,6 +1444,9 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 	u8 pre_buf[32];
 	u8 event_status;
 	int ret;
+
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		return phoenix_event_handler(cd, ts_event);
 
 	pre_read_len = IRQ_EVENT_HEAD_LEN +
 		BYTES_PER_POINT * 2 + COOR_DATA_CHECKSUM_SIZE;
@@ -1331,6 +1490,10 @@ static int brl_after_event_handler(struct goodix_ts_core *cd)
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	u8 sync_clean = 0;
+
+	/* Phoenix clears its event block on read, do not poke the registers */
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		return 0;
 
 	return hw_ops->write(cd, misc->touch_data_addr,
 		&sync_clean, 1);

@@ -2565,13 +2565,18 @@ int goodix_ts_stage2_init(struct goodix_ts_core *cd)
 	/* inspect init */
 	inspect_module_init();
 
-	//disable pen mode at first;
-        tmp_cmd.len = 0x04;
-        tmp_cmd.cmd = 0x15;
-        ret = cd->hw_ops->send_cmd(cd, &tmp_cmd);
-        if (ret < 0) {
-                ts_info("send pen off cmd fail");
-        }
+	/*
+	 * The pen-off command is a Berlin frame. Phoenix speaks a different
+	 * command protocol on 0x8040, so pushing it there would only leave the
+	 * controller in an undefined state; this board has no pen anyway.
+	 */
+	if (cd->bus->ic_type != IC_TYPE_PHOENIX) {
+		tmp_cmd.len = 0x04;
+		tmp_cmd.cmd = 0x15;
+		ret = cd->hw_ops->send_cmd(cd, &tmp_cmd);
+		if (ret < 0)
+			ts_info("send pen off cmd fail");
+	}
 
 	/* listen ctn730 pen attach status*/
 	cd->ctn730_notifier.notifier_call = goodix_ctn730_notifier_callback;
