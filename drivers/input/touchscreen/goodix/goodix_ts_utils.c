@@ -172,6 +172,9 @@ int goodix_get_ic_type(struct device_node *node)
 	} else if (strstr(name_tmp, "9916")) {
 		ts_info("ic type is BerlinD");
 		ret = IC_TYPE_BERLIN_D;
+	} else if (strstr(name_tmp, "738")) {
+		ts_info("ic type is Phoenix");
+		ret = IC_TYPE_PHOENIX;
 	} else {
 		ts_info("can't find valid ic_type");
 		ret = -EINVAL;
