@@ -1317,9 +1317,11 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
  *
  * flags bit7 marks a touch frame, status keeps the number of active points in
  * the low nibble (bit5 flags a pen frame, which carries four more head bytes),
- * and every point is eight bytes wide:
+ * and every point is eight bytes wide, with the slot id in the high nibble of
+ * the first byte and the point status in the low nibble (the chip reports
+ * 0x0a..0x0d while a finger sits on the panel):
  *
- *	[id][x:le16][y:le16][w:le16][reserved]
+ *	[id:4|status:4][x:le16][y:le16][w:le16][reserved]
  *
  * The record closes with a two byte checksum: every byte from status on has to
  * add up to zero.
@@ -1332,20 +1334,36 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 				 struct goodix_touch_data *touch_data,
 				 const u8 *pts, int touch_num)
 {
-	unsigned int id, x, y, w;
+	static int trace_cnt;
+	unsigned int id, st, x, y, w;
 	int i;
 
 	for (i = 0; i < touch_num; i++) {
-		id = pts[0];
-		if (id >= GOODIX_MAX_TOUCH) {
-			ts_info("phoenix: invalid finger id %d", id);
-			pts += BYTES_PER_POINT;
-			continue;
-		}
+		/*
+		 * The slot id lives in the high nibble; the low nibble is the
+		 * point status. Treating the whole byte as the id made every
+		 * single finger frame look like "id 10" and get thrown away,
+		 * so the panel reported nothing most of the time.
+		 */
+		id = (pts[0] >> 4) & 0x0f;
+		st = pts[0] & 0x0f;
 
 		x = le16_to_cpup((__le16 *)(pts + 1));
 		y = le16_to_cpup((__le16 *)(pts + 3));
 		w = le16_to_cpup((__le16 *)(pts + 5));
+
+		if (trace_cnt < 20) {
+			trace_cnt++;
+			ts_info("phoenix point id %u st %u x %u y %u w %u",
+				id, st, x, y, w);
+		}
+
+		if (id >= GOODIX_MAX_TOUCH) {
+			ts_debug("phoenix: invalid finger id %u", id);
+			pts += BYTES_PER_POINT;
+			continue;
+		}
+
 		goodix_swap_coords(cd, &x, &y);
 
 		if (!w) {
