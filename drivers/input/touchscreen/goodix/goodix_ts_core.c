@@ -3034,15 +3034,25 @@ static int __init goodix_ts_core_init(void)
 	int ret;
 
 	ts_info("Core layer init:%s", GOODIX_DRIVER_VERSION);
-#ifdef CONFIG_GOODIX_BRL_SPI
-	ret = goodix_spi_bus_init();
-#else
+	/*
+	 * Register every bus the driver was built with. These used to be
+	 * mutually exclusive, so enabling both I2C and SPI silently dropped
+	 * the I2C driver and the panel never probed.
+	 */
+#ifdef CONFIG_GOODIX_BRL_I2C
 	ret = goodix_i2c_bus_init();
-#endif
 	if (ret) {
-		ts_err("failed add bus driver");
+		ts_err("failed add i2c bus driver");
 		return ret;
 	}
+#endif
+#ifdef CONFIG_GOODIX_BRL_SPI
+	ret = goodix_spi_bus_init();
+	if (ret) {
+		ts_err("failed add spi bus driver");
+		return ret;
+	}
+#endif
 	pen_report_num = 0;
 	pen_frame_no = 0;
 	pen_buffer_wp = 0;
@@ -3095,10 +3105,11 @@ static void __exit goodix_ts_core_exit(void)
 
 	ts_info("Core layer exit");
 	platform_driver_unregister(&goodix_ts_driver);
+#ifdef CONFIG_GOODIX_BRL_I2C
+	goodix_i2c_bus_exit();
+#endif
 #ifdef CONFIG_GOODIX_BRL_SPI
 	goodix_spi_bus_exit();
-#else
-	goodix_i2c_bus_exit();
 #endif
 
 	/* remove "/dev/goodix_penraw */

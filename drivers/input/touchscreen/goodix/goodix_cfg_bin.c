@@ -227,6 +227,43 @@ exit:
 	return -EINVAL;
 }
 
+/*
+ * Phoenix family (gt7386/gt738x) has no self describing ic_info block: the
+ * register addresses live in the reg info section of the cfg package. They are
+ * a property of the IC, so they are taken from the group unconditionally and
+ * never depend on the sensor id read back from a chip that may not be fully
+ * awake yet.
+ */
+static void goodix_phoenix_map_regs(struct goodix_ts_core *cd,
+				    struct goodix_cfg_package *cfg_pkg)
+{
+	struct goodix_cfg_pkg_reg_info *ri = &cfg_pkg->reg_info;
+	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
+
+	cd->ic_regs.cmd_addr        = ri->command.addr;
+	cd->ic_regs.cmd_reply_addr  = ri->fw_request.addr;
+	cd->ic_regs.fw_state_addr   = ri->fw_status.addr;
+	cd->ic_regs.fw_buffer_addr  = ri->cfg_addr.addr;
+	cd->ic_regs.touch_data_addr = ri->coor.addr;
+	cd->ic_regs.esd_addr        = ri->esd.addr;
+	cd->ic_regs.version_addr    = ri->version_base.addr;
+	cd->ic_regs.cfg_addr        = ri->cfg_addr.addr;
+	cd->ic_regs.valid           = 1;
+
+	misc->cmd_addr          = cd->ic_regs.cmd_addr;
+	misc->cmd_reply_addr    = cd->ic_regs.cmd_reply_addr;
+	misc->fw_state_addr     = cd->ic_regs.fw_state_addr;
+	misc->fw_buffer_addr    = cd->ic_regs.fw_buffer_addr;
+	misc->touch_data_addr   = cd->ic_regs.touch_data_addr;
+	misc->esd_addr          = cd->ic_regs.esd_addr;
+	misc->fw_buffer_max_len = GOODIX_CFG_MAX_SIZE;
+
+	ts_info("phoenix regs: cmd:0x%04x reply:0x%04x state:0x%04x buf:0x%04x coor:0x%04x ver:0x%04x",
+		misc->cmd_addr, misc->cmd_reply_addr, misc->fw_state_addr,
+		misc->fw_buffer_addr, misc->touch_data_addr,
+		cd->ic_regs.version_addr);
+}
+
 static int goodix_get_reg_and_cfg(struct goodix_ts_core *cd, u8 sensor_id,
 			   struct goodix_cfg_bin *cfg_bin)
 {
@@ -241,13 +278,26 @@ static int goodix_get_reg_and_cfg(struct goodix_ts_core *cd, u8 sensor_id,
 		return -EINVAL;
 	}
 
+	if (cd->bus->ic_type == IC_TYPE_PHOENIX)
+		goodix_phoenix_map_regs(cd, &cfg_bin->cfg_pkgs[0]);
+
 	/* find cfg packages with same sensor_id */
 	for (i = 0; i < cfg_bin->head.pkg_num; i++) {
 		cfg_pkg = &cfg_bin->cfg_pkgs[i];
 		if (sensor_id != cfg_pkg->cnst_info.sensor_id) {
-			ts_info("pkg:%d, sensor id contrast FAILED, bin %d != %d",
-			       i, cfg_pkg->cnst_info.sensor_id, sensor_id);
-			continue;
+			/*
+			 * A Phoenix cfg group holds one package per IC; when the
+			 * group only ships a single one there is nothing to pick.
+			 */
+			if (cd->bus->ic_type != IC_TYPE_PHOENIX ||
+			    cfg_bin->head.pkg_num != 1) {
+				ts_info("pkg:%d, sensor id contrast FAILED, bin %d != %d",
+				       i, cfg_pkg->cnst_info.sensor_id,
+				       sensor_id);
+				continue;
+			}
+			ts_info("phoenix: single pkg, sensor id %d used for reported id %d",
+				cfg_pkg->cnst_info.sensor_id, sensor_id);
 		}
 		cfg_type = cfg_pkg->cnst_info.cfg_type;
 		if (cfg_type >= GOODIX_MAX_CONFIG_GROUP) {

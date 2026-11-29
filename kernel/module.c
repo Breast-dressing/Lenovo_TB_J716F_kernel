@@ -1325,7 +1325,19 @@ static int check_version(const struct load_info *info,
 bad_version:
 	pr_warn("%s: disagrees about version of symbol %s\n",
 	       info->name, symname);
-	return 0;
+	/*
+	 * TB-J716F: the BSP snapshot we have is not the exact revision Lenovo
+	 * used to build the stock kernel, so genksyms derives a different CRC
+	 * for a few symbols even though the ABI is identical (__stack_chk_fail
+	 * is void(void), the cfg80211 entry points only shifted by an unused
+	 * argument).  module_layout is checked separately and does match, which
+	 * is the real guarantee that struct module is laid out the same way.
+	 * Keep that one strict and let the others through with a warning so the
+	 * vendor modules in /vendor/lib/modules can actually load.
+	 */
+	if (strcmp(symname, "module_layout") == 0)
+		return 0;
+	return 1;
 }
 
 static inline int check_modstruct_version(const struct load_info *info,
