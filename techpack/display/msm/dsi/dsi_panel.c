@@ -2304,7 +2304,8 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
 						0);
 	if (!gpio_is_valid(panel->reset_config.bist_en_gpio)) {
 		rc = panel->reset_config.bist_en_gpio;
-		DSI_ERR("[%s] failed get bist-en gpio, rc=%d\n", panel->name, rc);
+		/* optional test hook: this panel does not wire it */
+		DSI_DEBUG("[%s] no bist-en gpio, rc=%d\n", panel->name, rc);
 	}
 
 	panel->reset_config.lcd_mode_sel_gpio = utils->get_named_gpio(
