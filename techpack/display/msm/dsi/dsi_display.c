@@ -225,6 +225,18 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		goto error;
 	}
 
+	/*
+	 * A large step between two consecutive requests means the user space
+	 * brightness curve jumped instead of ramping. It never happens while a
+	 * slider moves normally, so keep the line for the odd case.
+	 */
+	if (panel->bl_config.bl_level_done != 0xffffffff &&
+	    (bl_lvl > panel->bl_config.bl_level_done ?
+	     bl_lvl - panel->bl_config.bl_level_done :
+	     panel->bl_config.bl_level_done - bl_lvl) > 256)
+		DSI_INFO("backlight jump %u -> %u\n",
+			 panel->bl_config.bl_level_done, bl_lvl);
+
 	panel->bl_config.bl_level = bl_lvl;
 
 	/* scale backlight */

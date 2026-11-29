@@ -666,6 +666,15 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	struct mipi_dsi_device *dsi;
 	u8 payload[2];
 
+	/*
+	 * The panel is driven by 0x51 alone. 0x53 is the dimming mode and the
+	 * controller restarts its ramp every time that byte is written, which
+	 * is why a brightness ramp stuttered while the slider moved. The
+	 * vendor driver writes 0x53 once from the on command and never again
+	 * from here, so do the same and leave HBM out of this path.
+	 */
+	(void)hbm;
+
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
 		return -EINVAL;
@@ -676,38 +685,28 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (panel->bl_config.bl_inverted_dbv)
 		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
 
-	/*
-	 * 0x53 selects the brightness mode, it does not carry the level. The
-	 * panel restarts its dimming ramp whenever it is written, so push it
-	 * only when HBM actually turns on or off. Rewriting it for every step
-	 * of a brightness ramp is what made the backlight wobble while the
-	 * slider moved.
-	 */
-	if (hbm && !panel->bl_config.hbm_on) {
-		u8 hbm_on = 0xE0;
+	if (panel->bl_config.bl_dcs_subtype == 0xc2) {
+		/*
+		 * This panel family takes the level four times packed as
+		 * big endian pairs on 0xc2 instead of the standard 0x51.
+		 */
+		u8 dcs_payload[8];
+		int i;
 
-		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
-					&hbm_on, sizeof(hbm_on));
-		if (rc < 0)
-			return rc;
-		panel->bl_config.hbm_on = true;
-	} else if (!hbm && panel->bl_config.hbm_on) {
-		u8 hbm_off = 0x28;	/* normal mode, smooth dimming on */
+		for (i = 0; i < 4; i++) {
+			dcs_payload[i * 2] = bl_lvl >> 8;
+			dcs_payload[i * 2 + 1] = bl_lvl & 0xff;
+		}
 
-		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
-					&hbm_off, sizeof(hbm_off));
-		if (rc < 0)
-			return rc;
-		panel->bl_config.hbm_on = false;
+		rc = mipi_dsi_dcs_write(dsi, 0xc2, dcs_payload,
+					sizeof(dcs_payload));
+	} else {
+		payload[0] = bl_lvl & 0xff;
+		payload[1] = bl_lvl >> 8;
+		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+					payload, sizeof(payload));
 	}
 
-	if (hbm)
-		return 0;
-
-	payload[0] = bl_lvl & 0xff;
-	payload[1] = bl_lvl >> 8;
-	rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
-				payload, sizeof(payload));
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
@@ -2441,9 +2440,18 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 	rc = utils->read_u32(utils->data, "qcom,mdss-brightness-max-level",
 		&val);
 	if (rc) {
-		DSI_DEBUG("[%s] brigheness-max-level unspecified, defaulting to 255\n",
+		/*
+		 * The brightness service on this port runs on a 12 bit scale:
+		 * it hands us values like 880, which the old 255 default then
+		 * multiplied by eight. That overran the panel level and wrapped
+		 * it several times across the slider, so brightness rose and
+		 * fell instead of ramping and the bottom of the range sat at
+		 * zero. The panel level itself stays at bl-max-level, the
+		 * mapping in sde scales one into the other.
+		 */
+		DSI_DEBUG("[%s] brightness-max-level unspecified, using 4095\n",
 			 panel->name);
-		panel->bl_config.brightness_max_level = 255;
+		panel->bl_config.brightness_max_level = 4095;
 	} else {
 		panel->bl_config.brightness_max_level = val;
 	}

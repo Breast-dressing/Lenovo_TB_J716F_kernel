@@ -75,19 +75,25 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	struct drm_event event;
 	int rc = 0;
 	int hbm;
+	bool power_off;
 
-	brightness = bd->props.brightness;
+	power_off = (bd->props.power != FB_BLANK_UNBLANK) ||
+		    (bd->props.state & BL_CORE_FBBLANK) ||
+		    (bd->props.state & BL_CORE_SUSPENDED);
+
+	brightness = power_off ? 0 : bd->props.brightness;
 	hbm = bd->props.hbm;
-
-	if ((bd->props.power != FB_BLANK_UNBLANK) ||
-			(bd->props.state & BL_CORE_FBBLANK) ||
-			(bd->props.state & BL_CORE_SUSPENDED))
-		brightness = 0;
 
 	c_conn = bl_get_data(bd);
 	display = (struct dsi_display *) c_conn->display;
-	if (brightness > display->panel->bl_config.bl_max_level)
-		brightness = display->panel->bl_config.bl_max_level;
+	/*
+	 * Clamp against the scale the brightness service uses, not against the
+	 * panel level: the service talks 4095, the panel takes 2047, and
+	 * capping the request at the panel level first would flatten the top
+	 * half of the slider.
+	 */
+	if (brightness > display->panel->bl_config.brightness_max_level)
+		brightness = display->panel->bl_config.brightness_max_level;
 
 	/* map UI brightness into driver backlight level with rounding */
 	bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
@@ -95,6 +101,21 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	if (!bl_lvl && brightness)
 		bl_lvl = 1;
+
+	/*
+	 * The last few steps of the slider land below the point where this
+	 * panel lights up at all, which reads as a black screen. Hold the
+	 * floor at roughly 1.5% of the range; only a real blank or suspend
+	 * still sends zero.
+	 */
+	if (!power_off) {
+		u32 min_visible;
+
+		min_visible = max(display->panel->bl_config.bl_min_level,
+				  display->panel->bl_config.bl_max_level / 64);
+		if (bl_lvl < min_visible)
+			bl_lvl = min_visible;
+	}
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
