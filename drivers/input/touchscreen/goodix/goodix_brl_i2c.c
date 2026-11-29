@@ -28,13 +28,29 @@
 static struct platform_device *goodix_pdev;
 struct goodix_bus_interface goodix_i2c_bus;
 
+/*
+ * Register address width. The Berlin parts (gt9897/gt9966/gt9916) take a
+ * 32 bit big endian register address, the Phoenix family (gt7386/gt738x)
+ * only a 16 bit one. Getting this wrong does not fail the transfer: the
+ * chip decodes the leading 0x00 0x00 as address 0 and then returns the
+ * contents of address 0 for every single register, which is exactly how
+ * a zero pid and a bogus vid/sensor id show up in the log.
+ */
+static unsigned int goodix_reg_addr_len(void)
+{
+	if (goodix_i2c_bus.ic_type == IC_TYPE_PHOENIX)
+		return 2;
+	return GOODIX_REG_ADDR_SIZE;
+}
+
 static int goodix_i2c_read(struct device *dev, unsigned int reg,
 			 unsigned char *data, unsigned int len)
 {
 	struct i2c_client *client = to_i2c_client(dev);
 	unsigned int transfer_length = 0;
 	unsigned int pos = 0, address = reg;
-	unsigned char get_buf[128], addr_buf[GOODIX_REG_ADDR_SIZE];
+	unsigned int addr_len = goodix_reg_addr_len();
+	unsigned char get_buf[128], addr_buf[GOODIX_REG_ADDR_SIZE] = {0};
 	int retry, r = 0;
 	struct i2c_msg msgs[] = {
 		{
@@ -47,6 +63,8 @@ static int goodix_i2c_read(struct device *dev, unsigned int reg,
 			.flags = I2C_M_RD,
 		}
 	};
+
+	msgs[0].len = addr_len;
 
 	if (likely(len < sizeof(get_buf))) {
 		/* code optimize, use stack memory */
@@ -63,10 +81,15 @@ static int goodix_i2c_read(struct device *dev, unsigned int reg,
 		else
 			transfer_length = len - pos;
 
-		msgs[0].buf[0] = (address >> 24) & 0xFF;
-		msgs[0].buf[1] = (address >> 16) & 0xFF;
-		msgs[0].buf[2] = (address >> 8) & 0xFF;
-		msgs[0].buf[3] = address & 0xFF;
+		if (addr_len == 2) {
+			msgs[0].buf[0] = (address >> 8) & 0xFF;
+			msgs[0].buf[1] = address & 0xFF;
+		} else {
+			msgs[0].buf[0] = (address >> 24) & 0xFF;
+			msgs[0].buf[1] = (address >> 16) & 0xFF;
+			msgs[0].buf[2] = (address >> 8) & 0xFF;
+			msgs[0].buf[3] = address & 0xFF;
+		}
 		msgs[1].len = transfer_length;
 
 		for (retry = 0; retry < GOODIX_BUS_RETRY_TIMES; retry++) {
@@ -101,6 +124,7 @@ static int goodix_i2c_write(struct device *dev, unsigned int reg,
 	struct i2c_client *client = to_i2c_client(dev);
 	unsigned int pos = 0, transfer_length = 0;
 	unsigned int address = reg;
+	unsigned int addr_len = goodix_reg_addr_len();
 	unsigned char put_buf[128];
 	int retry, r = 0;
 	struct i2c_msg msg = {
@@ -108,30 +132,32 @@ static int goodix_i2c_write(struct device *dev, unsigned int reg,
 			.flags = !I2C_M_RD,
 	};
 
-	if (likely(len + GOODIX_REG_ADDR_SIZE < sizeof(put_buf))) {
+	if (likely(len + addr_len < sizeof(put_buf))) {
 		/* code optimize,use stack memory*/
 		msg.buf = &put_buf[0];
 	} else {
-		msg.buf = kmalloc(len + GOODIX_REG_ADDR_SIZE, GFP_KERNEL);
+		msg.buf = kmalloc(len + addr_len, GFP_KERNEL);
 		if (msg.buf == NULL)
 			return -ENOMEM;
 	}
 
 	while (pos != len) {
-		if (unlikely(len - pos > I2C_MAX_TRANSFER_SIZE -
-			     GOODIX_REG_ADDR_SIZE))
-			transfer_length = I2C_MAX_TRANSFER_SIZE -
-			     GOODIX_REG_ADDR_SIZE;
+		if (unlikely(len - pos > I2C_MAX_TRANSFER_SIZE - addr_len))
+			transfer_length = I2C_MAX_TRANSFER_SIZE - addr_len;
 		else
 			transfer_length = len - pos;
-		msg.buf[0] = (address >> 24) & 0xFF;
-		msg.buf[1] = (address >> 16) & 0xFF;
-		msg.buf[2] = (address >> 8) & 0xFF;
-		msg.buf[3] = address & 0xFF;
+		if (addr_len == 2) {
+			msg.buf[0] = (address >> 8) & 0xFF;
+			msg.buf[1] = address & 0xFF;
+		} else {
+			msg.buf[0] = (address >> 24) & 0xFF;
+			msg.buf[1] = (address >> 16) & 0xFF;
+			msg.buf[2] = (address >> 8) & 0xFF;
+			msg.buf[3] = address & 0xFF;
+		}
 
-		msg.len = transfer_length + GOODIX_REG_ADDR_SIZE;
-		memcpy(&msg.buf[GOODIX_REG_ADDR_SIZE],
-			&data[pos], transfer_length);
+		msg.len = transfer_length + addr_len;
+		memcpy(&msg.buf[addr_len], &data[pos], transfer_length);
 
 		for (retry = 0; retry < GOODIX_BUS_RETRY_TIMES; retry++) {
 			if (likely(i2c_transfer(client->adapter,
@@ -152,7 +178,7 @@ static int goodix_i2c_write(struct device *dev, unsigned int reg,
 	}
 
 write_exit:
-	if (likely(len + GOODIX_REG_ADDR_SIZE >= sizeof(put_buf)))
+	if (likely(len + addr_len >= sizeof(put_buf)))
 		kfree(msg.buf);
 	return r;
 }
@@ -229,6 +255,8 @@ static const struct of_device_id i2c_matchs[] = {
 	{.compatible = "goodix,gt9897",},
 	{.compatible = "goodix,gt9966",},
 	{.compatible = "goodix,gt9916",},
+	{.compatible = "goodix,gt7986",},
+	{.compatible = "goodix,gt738x",},
 	{},
 };
 MODULE_DEVICE_TABLE(of, i2c_matchs);
