@@ -380,6 +380,91 @@ static void phoenix_answer_config_request(struct goodix_ts_core *cd)
 		ts_debug("phoenix: failed clear config request");
 }
 
+/*
+ * Phoenix watchdog / telemetry.
+ *
+ * A dead panel can look identical in dmesg whichever way it fails: no touch
+ * frames. These counters plus a work item that keeps ticking regardless of
+ * the interrupt line tell the three cases apart:
+ *
+ *   - heartbeat stops printing        -> the interrupt thread is stuck (I2C
+ *                                        transfer that never returns, or a
+ *                                        mutex held by a dead path);
+ *   - heartbeat prints, idle keeps
+ *     growing, flag stays 0           -> the controller went quiet on its own;
+ *   - heartbeat prints, idle keeps
+ *     growing, flag reads 0x01        -> a frame is pending but INT is dead;
+ *   - irq keeps counting while touch
+ *     counters freeze                 -> frames arrive, parsing drops them.
+ *
+ * The same tick reads the request flag, so a controller that was reset behind
+ * our back is reloaded even when it never raises an interrupt again.
+ */
+struct phx_stats {
+	unsigned int frames;
+	unsigned int touch;
+	unsigned int points;
+	unsigned int released;
+	unsigned int drop_non_touch;
+	unsigned int drop_count;
+	unsigned int drop_tail;
+	unsigned int drop_checksum;
+	unsigned int requests;
+	unsigned int read_err;
+	unsigned long last_irq;
+};
+
+static struct phx_stats phx;
+static struct delayed_work phx_hb_work;
+static bool phx_hb_started;
+
+static void phx_heartbeat(struct work_struct *work)
+{
+	struct goodix_ts_core *cd = cd_next;
+	struct goodix_ic_info_misc *misc;
+	u8 flag = 0xee, st = 0xee;
+	int rf = -1, rs = -1;
+
+	if (!cd || cd->init_stage < CORE_INIT_STAGE2)
+		goto restart;
+
+	misc = &cd->ic_info.misc;
+	rf = cd->hw_ops->read(cd, misc->cmd_reply_addr, &flag, 1);
+	rs = cd->hw_ops->read(cd, misc->touch_data_addr, &st, 1);
+
+	ts_info("phoenix hb: irq %u frame %u touch %u pts %u rel %u | drop nt%u cnt%u tail%u ck%u req%u rderr%u | flag %02x st %02x (%d/%d) | idle %u ms",
+		cd->irq_trig_cnt, phx.frames, phx.touch, phx.points,
+		phx.released, phx.drop_non_touch, phx.drop_count,
+		phx.drop_tail, phx.drop_checksum, phx.requests,
+		phx.read_err, flag, st, rf, rs,
+		jiffies_to_msecs(jiffies - phx.last_irq));
+
+	/*
+	 * Same reaction the vendor driver has to a request frame: the
+	 * controller reset itself and is waiting for its block again. This
+	 * path also covers the case where the INT line never comes back.
+	 */
+	if (!rf && flag == 1) {
+		phx.requests++;
+		ts_info("phoenix: config request seen on poll");
+		phoenix_answer_config_request(cd);
+	}
+
+restart:
+	schedule_delayed_work(&phx_hb_work, 5 * HZ);
+}
+
+static void phx_hb_start(void)
+{
+	if (phx_hb_started)
+		return;
+
+	phx_hb_started = true;
+	phx.last_irq = jiffies;
+	INIT_DELAYED_WORK(&phx_hb_work, phx_heartbeat);
+	schedule_delayed_work(&phx_hb_work, 5 * HZ);
+}
+
 #define GOODIX_SLEEP_CMD	0x84
 int brl_suspend(struct goodix_ts_core *cd)
 {
@@ -1477,7 +1562,7 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 		y = le16_to_cpup((__le16 *)(pts + 3));
 		w = le16_to_cpup((__le16 *)(pts + 5));
 
-		if (trace_cnt < 20) {
+		if (trace_cnt < 8) {
 			trace_cnt++;
 			ts_info("phoenix point id %u x %u y %u w %u",
 				id, x, y, w);
@@ -1492,11 +1577,13 @@ static void phoenix_parse_finger(struct goodix_ts_core *cd,
 		goodix_swap_coords(cd, &x, &y);
 
 		if (!w) {
+			phx.released++;
 			touch_data->coords[id].status = TS_RELEASE;
 			pts += BYTES_PER_POINT;
 			continue;
 		}
 
+		phx.points++;
 		touch_data->coords[id].status = TS_TOUCH;
 		touch_data->coords[id].x = x;
 		touch_data->coords[id].y = y;
@@ -1515,41 +1602,47 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 	       BYTES_PER_POINT * GOODIX_MAX_TOUCH + PHX_EVENT_CHECKSUM_LEN];
 	static unsigned long last_jiffy;
 	static unsigned int gap_logs;
-	static int trace_cnt;
 	int touch_num, head_len, rec_len, sum;
 	int ret, i;
 
 	memset(ts_event, 0, sizeof(*ts_event));
+	phx_hb_start();
+	phx.frames++;
+	phx.last_irq = jiffies;
 
 	ret = hw_ops->read(cd, misc->touch_data_addr, buf, 16);
 	if (ret) {
-		ts_debug("phoenix: failed read event");
+		if (phx.read_err < 10 || !(phx.read_err % 100))
+			ts_info("phoenix: event read failed %d (%u)",
+				ret, phx.read_err);
+		phx.read_err++;
 		return ret;
 	}
 
 	/*
-	 * Keep one line for the first frame after a longer pause. It tells
-	 * whether the controller still raises interrupts at all once the panel
-	 * stops answering, which is the only thing the log cannot show
-	 * otherwise.
+	 * Dump the first frame after a pause: it shows whether the controller
+	 * still raises interrupts once the panel stops answering, which is the
+	 * one thing the rest of the log cannot tell.
 	 */
-	if (last_jiffy && time_after(jiffies, last_jiffy + 2 * HZ) &&
-	    gap_logs < 10) {
+	if (last_jiffy && time_after(jiffies, last_jiffy + HZ) &&
+	    gap_logs < 40) {
 		gap_logs++;
 		ts_info("phoenix: first frame after %u ms, %*ph",
-			jiffies_to_msecs(jiffies - last_jiffy), 8, buf);
+			jiffies_to_msecs(jiffies - last_jiffy), 16, buf);
 	}
 	last_jiffy = jiffies;
 
-	if (trace_cnt < 5) {
-		trace_cnt++;
-		ts_info("phoenix event %*ph", 16, buf);
-	}
+	if (!(phx.frames & 0xFF))
+		ts_info("phoenix: frame %u %*ph", phx.frames, 16, buf);
 
 	if (!(buf[0] & GOODIX_TOUCH_EVENT)) {
 		/* request/gesture frame: nothing to hand to the input layer */
-		ts_debug("phoenix: non touch frame %*ph", 4, buf);
+		phx.drop_non_touch++;
+		if (phx.drop_non_touch < 10)
+			ts_info("phoenix: non touch frame %*ph",
+				phx.drop_non_touch < 4 ? 8 : 4, buf);
 		if (!(buf[1] & 0x20) && !buf[1]) {
+			phx.requests++;
 			ts_info("phoenix: controller asks for config");
 			phoenix_answer_config_request(cd);
 		}
@@ -1558,7 +1651,9 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 
 	touch_num = buf[1] & 0x0F;
 	if (touch_num > GOODIX_MAX_TOUCH) {
-		ts_info("phoenix: bogus point count %d", touch_num);
+		phx.drop_count++;
+		ts_info("phoenix: bogus point count %d, %*ph",
+			touch_num, 16, buf);
 		return -EINVAL;
 	}
 
@@ -1575,7 +1670,10 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 		ret = hw_ops->read(cd, misc->touch_data_addr + 16, buf + 16,
 				   rec_len - 16);
 		if (ret) {
-			ts_debug("phoenix: failed read event tail");
+			phx.drop_tail++;
+			if (phx.drop_tail < 10)
+				ts_info("phoenix: event tail read failed %d "
+					"(%u pts)", ret, touch_num);
 			return ret;
 		}
 	}
@@ -1583,14 +1681,19 @@ static int phoenix_event_handler(struct goodix_ts_core *cd,
 	for (sum = 0, i = 1; i < rec_len; i++)
 		sum += buf[i];
 	if (sum & 0xFF) {
-		ts_debug("phoenix: bad checksum %*ph", rec_len, buf);
+		phx.drop_checksum++;
+		if (phx.drop_checksum < 10)
+			ts_info("phoenix: bad checksum %*ph", rec_len, buf);
 		return -EINVAL;
 	}
 
 	/* this board has no pen digitizer, only report fingers */
-	if (buf[1] & 0x20)
+	if (buf[1] & 0x20) {
+		phx.drop_non_touch++;
 		return 0;
+	}
 
+	phx.touch++;
 	/* even a frame without points has to be forwarded so the slots lift */
 	ts_event->event_type = EVENT_TOUCH;
 	phoenix_parse_finger(cd, &ts_event->touch_data, buf + head_len,
