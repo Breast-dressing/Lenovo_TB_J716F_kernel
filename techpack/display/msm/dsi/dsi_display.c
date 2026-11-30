@@ -8,6 +8,8 @@
 #include <linux/of_gpio.h>
 #include <linux/err.h>
 #include <linux/workqueue.h>
+#include <linux/proc_fs.h>
+#include <linux/uaccess.h>
 //#include <linux/pm_wakeup.h>
 
 #include "msm_drv.h"
@@ -1111,6 +1113,45 @@ int dsi_display_set_power(struct drm_connector *connector,
 	return rc;
 }
 
+/*
+ * /proc/dsi_bl - write a raw backlight level straight into the panel,
+ * bypassing the DRM property path and sde_connector's cached/unset
+ * bookkeeping. Used to tell a fault in the commit layer apart from a
+ * fault in the DSI write path: if ramping this node is smooth but the
+ * slider is not, the level is being overridden above dsi_display.
+ * Always present, independent of CONFIG_DEBUG_FS.
+ */
+static ssize_t dsi_bl_proc_write(struct file *file, const char __user *ubuf,
+				 size_t count, loff_t *ppos)
+{
+	struct dsi_display *display = PDE_DATA(file_inode(file));
+	char buf[16];
+	unsigned int val;
+
+	if (!display)
+		return -EINVAL;
+
+	if (count == 0 || count >= sizeof(buf))
+		return -EINVAL;
+
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	if (kstrtouint(buf, 0, &val) || val > 0xffff)
+		return -EINVAL;
+
+	if (dsi_display_set_backlight(NULL, display, val, 0))
+		return -EIO;
+
+	return count;
+}
+
+static const struct file_operations dsi_bl_proc_fops = {
+	.owner = THIS_MODULE,
+	.write = dsi_bl_proc_write,
+};
+
 #ifdef CONFIG_DEBUG_FS
 static bool dsi_display_is_te_based_esd(struct dsi_display *display)
 {
@@ -1561,6 +1602,26 @@ static const struct file_operations esd_check_mode_fops = {
 	.read = debugfs_read_esd_check_mode,
 };
 
+/*
+ * Write a raw backlight level straight into the panel, bypassing the DRM
+ * property path and sde_connector's cached/unset bookkeeping entirely.
+ * Used to tell a fault in the commit layer apart from a fault in the DSI
+ * write path: if ramping this node is smooth but the slider is not, the
+ * level is being overridden above dsi_display.
+ */
+static int dsi_display_bl_level_set(void *data, u64 val)
+{
+	struct dsi_display *display = data;
+
+	if (!display || !display->panel || val > 0xffff)
+		return -EINVAL;
+
+	return dsi_display_set_backlight(NULL, display, (u32)val, 0);
+}
+
+DEFINE_DEBUGFS_ATTRIBUTE(dsi_display_bl_level_fops, NULL,
+			 dsi_display_bl_level_set, "%llu\n");
+
 static int dsi_display_debugfs_init(struct dsi_display *display)
 {
 	int rc = 0;
@@ -1584,6 +1645,15 @@ static int dsi_display_debugfs_init(struct dsi_display *display)
 	if (IS_ERR_OR_NULL(dump_file)) {
 		rc = PTR_ERR(dump_file);
 		DSI_ERR("[%s] debugfs create dump info file failed, rc=%d\n",
+		       display->name, rc);
+		goto error_remove_dir;
+	}
+
+	dump_file = debugfs_create_file("bl_level", 0200, dir, display,
+					&dsi_display_bl_level_fops);
+	if (IS_ERR_OR_NULL(dump_file)) {
+		rc = PTR_ERR(dump_file);
+		DSI_ERR("[%s] debugfs create bl_level failed, rc=%d\n",
 		       display->name, rc);
 		goto error_remove_dir;
 	}
@@ -5103,6 +5173,11 @@ static int dsi_display_bind(struct device *dev,
 		DSI_ERR("[%s] debugfs init failed, rc=%d\n", display->name, rc);
 		goto error;
 	}
+
+	/* raw backlight write, reachable from adb shell */
+	if (!proc_create_data("dsi_bl", 0666, NULL, &dsi_bl_proc_fops,
+			      display))
+		DSI_WARN("[%s] /proc/dsi_bl already exists\n", display->name);
 
 	atomic_set(&display->clkrate_change_pending, 0);
 	display->cached_clk_rate = 0;
