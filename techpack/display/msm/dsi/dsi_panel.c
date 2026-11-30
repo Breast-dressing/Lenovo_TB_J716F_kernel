@@ -712,45 +712,6 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
-	/*
-	 * The write returning 0 only means the controller accepted the bytes.
-	 * 0x52 is what the panel itself says it is on, so it separates "we sent
-	 * the wrong number" from "the panel did not keep it": a value that
-	 * matches the request all the way through a drag means the register is
-	 * right and the flicker is in the panel or further up; a value that
-	 * lags, wraps or never answers means the command is being lost on the
-	 * way out. Also logged: the mode the panel is in, whether an ESD
-	 * recovery is running (commands are dropped then) and who wrote.
-	 */
-	{
-		static s64 prev_ns;
-		static int read_fail;
-		u16 rd = 0;
-		int rb = -1;
-		s64 now, dt;
-
-		now = ktime_get_ns();
-		dt = prev_ns ? (now - prev_ns) / 1000 : 0;
-		prev_ns = now;
-
-		if (!rc && read_fail < 3) {
-			int rrc = mipi_dsi_dcs_get_display_brightness(dsi, &rd);
-
-			if (!rrc)
-				/* 0x52 comes back msb first */
-				rb = ((rd & 0xff) << 8) | (rd >> 8);
-			else {
-				rb = rrc;
-				read_fail++;
-			}
-		}
-
-		DSI_INFO("blw %u r %d pm %d esd %d dt %lld %s\n",
-			 bl_lvl, rb, panel->power_mode,
-			 atomic_read(&panel->esd_recovery_pending),
-			 dt, current->comm);
-	}
-
 	return rc;
 }
 
