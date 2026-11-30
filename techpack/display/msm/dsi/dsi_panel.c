@@ -712,6 +712,17 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
+	{
+		static int blc_cnt3;
+
+		if (blc_cnt3 < 400) {
+			blc_cnt3++;
+			pr_info("BLC tx %u cmd=%02x rc=%d\n", bl_lvl,
+				panel->bl_config.bl_dcs_subtype == 0xc2 ?
+				0xc2 : 0x51, (int)rc);
+		}
+	}
+
 	return rc;
 }
 
@@ -2440,16 +2451,6 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 	rc = utils->read_u32(utils->data, "qcom,mdss-brightness-max-level",
 		&val);
 	if (rc) {
-		/*
-		 * This is the scale of backlight requests, i.e. the value the
-		 * framework writes into sysfs. It is not the panel level: the
-		 * mapping below divides by this and multiplies by bl-max-level.
-		 * 255 is what the brightness service on this port uses, the
-		 * captured ramp steps by two in 0..255 and the driver multiplies
-		 * them by eight into the 2047 panel range.
-		 */
-		DSI_DEBUG("[%s] brightness-max-level unspecified, using 255\n",
-			 panel->name);
 		panel->bl_config.brightness_max_level = 255;
 	} else {
 		panel->bl_config.brightness_max_level = val;

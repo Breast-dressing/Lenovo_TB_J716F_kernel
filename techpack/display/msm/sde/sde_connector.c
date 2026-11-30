@@ -96,6 +96,24 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	if (!bl_lvl && brightness)
 		bl_lvl = 1;
 
+	/*
+	 * Temporary trace. Every writer of the backlight is logged with the
+	 * state that decides whether the level goes out now or is cached for
+	 * the commit, so the sequence around a slider release can be read
+	 * off a dmesg instead of guessed at.
+	 */
+	{
+		static int blc_cnt;
+
+		if (blc_cnt < 400) {
+			blc_cnt++;
+			pr_info("BLC us b=%d lvl=%d allow=%d unset=%d pwr=%d st=%x hbm=%d %s\n",
+				brightness, bl_lvl, c_conn->allow_bl_update,
+				c_conn->unset_bl_level, bd->props.power,
+				bd->props.state, hbm, current->comm);
+		}
+	}
+
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
 		return 0;
@@ -606,6 +624,18 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 	SDE_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_level = %u\n",
 		bl_config->bl_scale, bl_config->bl_scale_sv,
 		bl_config->bl_level);
+
+	{
+		static int blc_cnt2;
+
+		if (blc_cnt2 < 200) {
+			blc_cnt2++;
+			pr_info("BLC scale lvl=%d unset=%d allow=%d %s\n",
+				bl_config->bl_level, c_conn->unset_bl_level,
+				c_conn->allow_bl_update, current->comm);
+		}
+	}
+
 	rc = c_conn->ops.set_backlight(&c_conn->base,
 			dsi_display, bl_config->bl_level, 0);
 	c_conn->unset_bl_level = 0;
