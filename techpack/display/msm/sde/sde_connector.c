@@ -185,6 +185,95 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 	return 0;
 }
 
+/*
+ * Temporary bring-up aid, to be removed once the brightness path is fixed.
+ *
+ * The panel can only be driven with adb commands from the host, and that is
+ * not available here, so the kernel sweeps the backlight itself a few
+ * seconds after the panel comes up and the result is read off the screen:
+ *
+ *   phase 1 - panel level written straight through ops.set_backlight(),
+ *             which bypasses the backlight class device entirely. Six
+ *             alternating jumps between a dim and a bright level.
+ *   phase 2 - the same sweep through backlight_update_status(), i.e. the
+ *             exact path a brightness slider drag takes, but as a fine
+ *             ramp instead of jumps.
+ *
+ * If phase 1 is clean and phase 2 glitches, the connector layer is at
+ * fault. If both glitch, the DSI write path or the panel latch is.
+ */
+static struct delayed_work sde_bl_sweep_work;
+static struct workqueue_struct *sde_bl_sweep_wq;
+static struct sde_connector *sde_bl_sweep_conn;
+static bool sde_bl_sweep_queued;
+
+static void sde_bl_sweep_direct(struct sde_connector *c_conn)
+{
+	int i;
+
+	if (!c_conn->ops.set_backlight)
+		return;
+
+	for (i = 0; i < 6; i++) {
+		u32 lvl = (i % 2) ? 1700 : 150;
+
+		c_conn->ops.set_backlight(&c_conn->base, c_conn->display,
+					  lvl, 0);
+		msleep(700);
+	}
+}
+
+static void sde_bl_sweep_connector(struct sde_connector *c_conn)
+{
+	struct backlight_device *bd = c_conn->bl_device;
+	int lvl;
+
+	if (!bd)
+		return;
+
+	/* fine ramp up, then back down: a slow slider drag in kernel form */
+	for (lvl = 150; lvl <= 1700; lvl += 50) {
+		bd->props.brightness = mult_frac(lvl, 255, 2047);
+		if (!bd->props.brightness)
+			bd->props.brightness = 1;
+		backlight_update_status(bd);
+		msleep(100);
+	}
+
+	for (lvl = 1700; lvl >= 150; lvl -= 50) {
+		bd->props.brightness = mult_frac(lvl, 255, 2047);
+		if (!bd->props.brightness)
+			bd->props.brightness = 1;
+		backlight_update_status(bd);
+		msleep(100);
+	}
+
+	bd->props.brightness = mult_frac(900, 255, 2047);
+	backlight_update_status(bd);
+}
+
+static void sde_bl_sweep_fn(struct work_struct *work)
+{
+	struct sde_connector *c_conn = sde_bl_sweep_conn;
+
+	if (!c_conn || !c_conn->bl_device)
+		return;
+
+	if (!c_conn->allow_bl_update ||
+	    c_conn->bl_device->props.power != FB_BLANK_UNBLANK)
+		return;
+
+	msleep(2000);
+
+	/* phase 1: jumps, straight to the panel */
+	sde_bl_sweep_direct(c_conn);
+
+	msleep(3000);
+
+	/* phase 2: fine ramp through the backlight class device */
+	sde_bl_sweep_connector(c_conn);
+}
+
 int sde_connector_trigger_event(void *drm_connector,
 		uint32_t event_idx, uint32_t instance_idx,
 		uint32_t data0, uint32_t data1,
@@ -947,6 +1036,20 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 		backlight_update_status(c_conn->bl_device);
 	}
 	c_conn->panel_dead = false;
+
+	if (!sde_bl_sweep_queued && c_conn->bl_device) {
+		sde_bl_sweep_queued = true;
+		sde_bl_sweep_conn = c_conn;
+		INIT_DELAYED_WORK(&sde_bl_sweep_work, sde_bl_sweep_fn);
+		/*
+		 * The sweep sleeps for about twenty seconds, so it must not run
+		 * on the system workqueue.
+		 */
+		sde_bl_sweep_wq = alloc_ordered_workqueue("sde_bl_sweep", 0);
+		if (sde_bl_sweep_wq)
+			queue_delayed_work(sde_bl_sweep_wq, &sde_bl_sweep_work,
+					   15 * HZ);
+	}
 }
 
 int sde_connector_clk_ctrl(struct drm_connector *connector, bool enable)
