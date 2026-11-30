@@ -66,52 +66,6 @@ static const struct drm_prop_enum_list e_frame_trigger_mode[] = {
 	{FRAME_DONE_WAIT_POSTED_START, "posted_start"},
 };
 
-/*
- * The brightness gate (allow_bl_update) exists so that a level written before
- * the panel has produced its first frame is cached instead of sent. A single
- * callback is supposed to open it, sde_connector_helper_bridge_enable(), and
- * on this panel that callback does not arrive after the panel comes up: the
- * DSI bridge skips it, so the gate stays shut for the whole uptime and every
- * brightness write ends up in unset_bl_level instead of the panel. The slider
- * then moves, nothing happens, and the value is only latched the next time
- * something else happens to walk the enable path - the "jumps once and stays
- * there" behaviour.
- *
- * The panel state itself is the authority: if it is lit, the first frame is
- * long gone and there is no reason left to cache. Reopen the gate from here
- * so the class device path keeps working regardless of who forgot to run.
- */
-static bool sde_backlight_panel_is_lit(struct dsi_display *display)
-{
-	if (!display || !display->panel)
-		return false;
-
-	/* Panel enabled by us, or handed over lit by continuous splash. */
-	return dsi_panel_initialized(display->panel) ||
-		display->is_cont_splash_enabled;
-}
-
-static void sde_backlight_reopen_gate(struct sde_connector *c_conn)
-{
-	struct backlight_device *bd = c_conn->bl_device;
-
-	if (c_conn->allow_bl_update)
-		return;
-
-	c_conn->allow_bl_update = true;
-
-	if (!bd)
-		return;
-
-	/*
-	 * Keep the class device consistent with the gate: bridge_disable()
-	 * blanks these when it closes the gate, and if enable never ran they
-	 * are still blank, which would zero the level on the way in.
-	 */
-	bd->props.power = FB_BLANK_UNBLANK;
-	bd->props.state &= ~(BL_CORE_FBBLANK | BL_CORE_SUSPENDED);
-}
-
 static int sde_backlight_device_update_status(struct backlight_device *bd)
 {
 	int brightness;
@@ -122,12 +76,6 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	int rc = 0;
 	int hbm;
 
-	c_conn = bl_get_data(bd);
-	display = (struct dsi_display *) c_conn->display;
-
-	if (sde_backlight_panel_is_lit(display))
-		sde_backlight_reopen_gate(c_conn);
-
 	brightness = bd->props.brightness;
 	hbm = bd->props.hbm;
 
@@ -136,6 +84,8 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 			(bd->props.state & BL_CORE_SUSPENDED))
 		brightness = 0;
 
+	c_conn = bl_get_data(bd);
+	display = (struct dsi_display *) c_conn->display;
 	if (brightness > display->panel->bl_config.bl_max_level)
 		brightness = display->panel->bl_config.bl_max_level;
 
@@ -639,9 +589,6 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 	}
 
 	bl_config = &dsi_display->panel->bl_config;
-
-	if (sde_backlight_panel_is_lit(dsi_display))
-		sde_backlight_reopen_gate(c_conn);
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_config->bl_level;
