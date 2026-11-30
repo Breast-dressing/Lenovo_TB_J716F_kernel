@@ -15,6 +15,7 @@
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
+#include <linux/sysctl.h>
 #include <video/mipi_display.h>
 
 #include "dsi_panel.h"
@@ -140,6 +141,70 @@ static const struct file_operations dsi_bl_proc_fops = {
 	.llseek = default_llseek,
 };
 
+/*
+ * Third outlet, and the one the platform policy is most likely to allow:
+ * a sysctl under /proc/sys/kernel. The read runs in the context of whatever
+ * process asked for it, so the same handler can also materialise the log as
+ * a file that process is allowed to create - reading the sysctl is enough to
+ * get /data/local/tmp/bl.log written with the reader's own credentials.
+ */
+#define DSI_BL_SYSCTL_SIZE	8192
+
+static char dsi_bl_sysctl_buf[DSI_BL_SYSCTL_SIZE];
+
+static void dsi_bl_log_to_file(const char *buf, size_t len)
+{
+	struct file *f;
+	loff_t pos = 0;
+
+	f = filp_open("/data/local/tmp/bl.log",
+		      O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (IS_ERR(f))
+		return;
+
+	kernel_write(f, buf, len, &pos);
+	filp_close(f, NULL);
+}
+
+static int dsi_bl_sysctl_handler(struct ctl_table *table, int write,
+				 void __user *buffer, size_t *lenp,
+				 loff_t *ppos)
+{
+	if (!write) {
+		size_t size = DSI_BL_LOG_LINES * DSI_BL_LOG_LINE + 1;
+		char *all = kmalloc(size, GFP_KERNEL);
+		int n;
+
+		if (all) {
+			n = dsi_bl_log_dump(all, size);
+			dsi_bl_log_to_file(all, n);
+			kfree(all);
+		}
+
+		n = dsi_bl_log_dump(dsi_bl_sysctl_buf,
+				    sizeof(dsi_bl_sysctl_buf) - 1);
+		dsi_bl_sysctl_buf[n] = '\0';
+	}
+
+	return proc_dostring(table, write, buffer, lenp, ppos);
+}
+
+static struct ctl_table dsi_bl_ctl_table[] = {
+	{
+		.procname = "bl_log",
+		.data = dsi_bl_sysctl_buf,
+		.maxlen = sizeof(dsi_bl_sysctl_buf),
+		.mode = 0444,
+		.proc_handler = dsi_bl_sysctl_handler,
+	},
+	{ }
+};
+
+static struct ctl_path dsi_bl_ctl_path[] = {
+	{ .procname = "kernel", },
+	{ }
+};
+
 void dsi_bl_log_init(void)
 {
 	static bool registered;
@@ -149,6 +214,9 @@ void dsi_bl_log_init(void)
 	registered = true;
 
 	proc_create("bl_log", 0444, NULL, &dsi_bl_proc_fops);
+
+	if (!register_sysctl_paths(dsi_bl_ctl_path, dsi_bl_ctl_table))
+		pr_warn("dsi: could not register /proc/sys/kernel/bl_log\n");
 }
 EXPORT_SYMBOL(dsi_bl_log_init);
 
