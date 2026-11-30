@@ -209,43 +209,56 @@ static bool sde_bl_sweep_queued;
 
 static void sde_bl_sweep_direct(struct sde_connector *c_conn)
 {
-	int i;
+	int cycle, lvl;
 
 	if (!c_conn->ops.set_backlight)
 		return;
 
-	for (i = 0; i < 6; i++) {
-		u32 lvl = (i % 2) ? 1700 : 150;
+	for (cycle = 0; cycle < 3; cycle++) {
+		for (lvl = 150; lvl <= 1700; lvl += 50) {
+			c_conn->ops.set_backlight(&c_conn->base,
+						  c_conn->display, lvl, 0);
+			msleep(30);
+		}
 
-		c_conn->ops.set_backlight(&c_conn->base, c_conn->display,
-					  lvl, 0);
-		msleep(700);
+		for (lvl = 1700; lvl >= 150; lvl -= 50) {
+			c_conn->ops.set_backlight(&c_conn->base,
+						  c_conn->display, lvl, 0);
+			msleep(30);
+		}
 	}
 }
 
 static void sde_bl_sweep_connector(struct sde_connector *c_conn)
 {
 	struct backlight_device *bd = c_conn->bl_device;
-	int lvl;
+	int cycle, lvl;
 
 	if (!bd)
 		return;
 
-	/* fine ramp up, then back down: a slow slider drag in kernel form */
-	for (lvl = 150; lvl <= 1700; lvl += 50) {
-		bd->props.brightness = mult_frac(lvl, 255, 2047);
-		if (!bd->props.brightness)
-			bd->props.brightness = 1;
-		backlight_update_status(bd);
-		msleep(100);
-	}
+	/*
+	 * The previous build drove this path with the connector in whatever
+	 * state the framework had left it in and nothing happened at all,
+	 * which means the level was cached instead of written. Force the
+	 * gate open so the path itself is measured, not the gate.
+	 */
+	c_conn->allow_bl_update = true;
+	bd->props.power = FB_BLANK_UNBLANK;
+	bd->props.state &= ~(BL_CORE_FBBLANK | BL_CORE_SUSPENDED);
 
-	for (lvl = 1700; lvl >= 150; lvl -= 50) {
-		bd->props.brightness = mult_frac(lvl, 255, 2047);
-		if (!bd->props.brightness)
-			bd->props.brightness = 1;
-		backlight_update_status(bd);
-		msleep(100);
+	for (cycle = 0; cycle < 3; cycle++) {
+		for (lvl = 150; lvl <= 1700; lvl += 50) {
+			bd->props.brightness = mult_frac(lvl, 255, 2047);
+			backlight_update_status(bd);
+			msleep(30);
+		}
+
+		for (lvl = 1700; lvl >= 150; lvl -= 50) {
+			bd->props.brightness = mult_frac(lvl, 255, 2047);
+			backlight_update_status(bd);
+			msleep(30);
+		}
 	}
 
 	bd->props.brightness = mult_frac(900, 255, 2047);
@@ -259,18 +272,14 @@ static void sde_bl_sweep_fn(struct work_struct *work)
 	if (!c_conn || !c_conn->bl_device)
 		return;
 
-	if (!c_conn->allow_bl_update ||
-	    c_conn->bl_device->props.power != FB_BLANK_UNBLANK)
-		return;
-
 	msleep(2000);
 
-	/* phase 1: jumps, straight to the panel */
+	/* phase 1: fine fast ramp, straight to the panel */
 	sde_bl_sweep_direct(c_conn);
 
 	msleep(3000);
 
-	/* phase 2: fine ramp through the backlight class device */
+	/* phase 2: same ramp through the backlight class device */
 	sde_bl_sweep_connector(c_conn);
 }
 
