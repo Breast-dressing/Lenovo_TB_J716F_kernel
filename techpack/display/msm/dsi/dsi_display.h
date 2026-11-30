@@ -281,19 +281,26 @@ struct dsi_display {
 	struct workqueue_struct *dma_cmd_workq;
 
 	/*
-	 * Backlight writer. The composer hands us a level once per frame from
-	 * two binder threads, and a single DCS write holds the panel lock for
-	 * about eight milliseconds. Running the write inline means the two
-	 * threads queue up on that lock and land out of order, so the panel
-	 * steps backwards as often as forwards. Keep one writer instead, and
-	 * let a newer level replace an older one that has not gone out yet.
+	 * Backlight writer. The composer hands us a level once per frame,
+	 * often from two binder threads, and a DCS write holds the panel
+	 * lock for several milliseconds. Sending every single one of those
+	 * updates puts a 0x51 on the wire every 11 ms, which is far faster
+	 * than the panel can latch a new level; the samples that lose that
+	 * race are the ones the eye reads as bouncing between two values.
+	 *
+	 * One writer, a minimum spacing between writes, and a trailing
+	 * write for whatever level the finger stopped on.
 	 */
 	struct workqueue_struct *bl_workq;
-	struct work_struct bl_work;
+	struct delayed_work bl_work;
 	struct mutex bl_lock;
 	u32 bl_pending_level;
 	u8 bl_pending_hbm;
 	bool bl_pending;
+	unsigned long bl_last_jiffies;
+	u32 bl_last_level;
+	u8 bl_last_hbm;
+	bool bl_have_last;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);

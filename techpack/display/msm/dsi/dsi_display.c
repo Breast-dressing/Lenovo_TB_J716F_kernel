@@ -37,6 +37,13 @@
 #define DSI_CLOCK_BITRATE_RADIX 10
 #define MAX_TE_SOURCE_ID  2
 
+/*
+ * Shortest gap between two 0x51 writes. The composer can hand us a level
+ * every frame (11 ms at 90 Hz); the panel cannot latch new levels that
+ * fast, so samples inside this window only replace the pending target.
+ */
+#define DSI_BL_MIN_INTERVAL_MS 40
+
 static char dsi_display_primary[MAX_CMDLINE_PARAM_LEN];
 static char dsi_display_secondary[MAX_CMDLINE_PARAM_LEN];
 static struct dsi_display_boot_param boot_displays[MAX_DSI_ACTIVE_DISPLAY] = {
@@ -267,42 +274,89 @@ error:
 	return rc;
 }
 
+/*
+ * Trailing write. The finger stops between two throttle windows, so send
+ * the level it landed on instead of leaving the panel at the last sample
+ * that happened to fall outside the window.
+ */
 static void dsi_display_bl_work_fn(struct work_struct *work)
 {
 	struct dsi_display *dsi_display =
-		container_of(work, struct dsi_display, bl_work);
+		container_of(to_delayed_work(work), struct dsi_display, bl_work);
 	u32 lvl;
 	u8 hbm;
 
-	for (;;) {
-		mutex_lock(&dsi_display->bl_lock);
-		if (!dsi_display->bl_pending) {
-			mutex_unlock(&dsi_display->bl_lock);
-			break;
-		}
-		lvl = dsi_display->bl_pending_level;
-		hbm = dsi_display->bl_pending_hbm;
-		dsi_display->bl_pending = false;
+	mutex_lock(&dsi_display->bl_lock);
+	if (!dsi_display->bl_pending) {
 		mutex_unlock(&dsi_display->bl_lock);
-
-		dsi_display_bl_write(dsi_display, lvl, hbm);
+		return;
 	}
+
+	lvl = dsi_display->bl_pending_level;
+	hbm = dsi_display->bl_pending_hbm;
+	dsi_display->bl_pending = false;
+	dsi_display->bl_last_jiffies = jiffies;
+	dsi_display->bl_last_level = lvl;
+	dsi_display->bl_last_hbm = hbm;
+	dsi_display->bl_have_last = true;
+
+	dsi_bl_log("blq trailing %u", lvl);
+	dsi_display_bl_write(dsi_display, lvl, hbm);
+	mutex_unlock(&dsi_display->bl_lock);
 }
 
 int dsi_display_set_backlight(struct drm_connector *connector,
 		void *display, u32 bl_lvl, u8 hbm)
 {
 	struct dsi_display *dsi_display = display;
+	unsigned long interval, elapsed;
+	int rc;
 
 	if (dsi_display == NULL || dsi_display->panel == NULL)
 		return -EINVAL;
 
 	/*
-	 * Write inline, from the caller, exactly the way the stock kernel
-	 * does. Deferring it to a worker moved the DCS packet off the
-	 * caller's frame boundary and was never any better than this.
+	 * Before bind the queue does not exist yet; the handoff path needs
+	 * the level to land before the first frame, so write it inline.
 	 */
-	return dsi_display_bl_write(dsi_display, bl_lvl, hbm);
+	if (!dsi_display->bl_workq)
+		return dsi_display_bl_write(dsi_display, bl_lvl, hbm);
+
+	interval = msecs_to_jiffies(DSI_BL_MIN_INTERVAL_MS);
+
+	mutex_lock(&dsi_display->bl_lock);
+	elapsed = jiffies - dsi_display->bl_last_jiffies;
+
+	/* Same target as the one already on the panel: nothing to send. */
+	if (dsi_display->bl_have_last &&
+	    dsi_display->bl_last_level == bl_lvl &&
+	    dsi_display->bl_last_hbm == hbm &&
+	    !dsi_display->bl_pending) {
+		mutex_unlock(&dsi_display->bl_lock);
+		return 0;
+	}
+
+	dsi_display->bl_pending_level = bl_lvl;
+	dsi_display->bl_pending_hbm = hbm;
+	dsi_display->bl_pending = true;
+
+	if (!dsi_display->bl_have_last || elapsed >= interval) {
+		dsi_display->bl_pending = false;
+		dsi_display->bl_last_jiffies = jiffies;
+		dsi_display->bl_last_level = bl_lvl;
+		dsi_display->bl_last_hbm = hbm;
+		dsi_display->bl_have_last = true;
+		rc = dsi_display_bl_write(dsi_display, bl_lvl, hbm);
+		mutex_unlock(&dsi_display->bl_lock);
+		return rc;
+	}
+
+	dsi_bl_log("blq defer %u (%lu ms)", bl_lvl,
+		   jiffies_to_msecs(interval - elapsed));
+	mod_delayed_work(dsi_display->bl_workq, &dsi_display->bl_work,
+			 interval - elapsed);
+	mutex_unlock(&dsi_display->bl_lock);
+	return 0;
 }
 
 static int dsi_display_cmd_engine_enable(struct dsi_display *display)
@@ -5564,7 +5618,7 @@ int dsi_display_dev_probe(struct platform_device *pdev)
 		goto end;
 	}
 	mutex_init(&display->bl_lock);
-	INIT_WORK(&display->bl_work, dsi_display_bl_work_fn);
+	INIT_DELAYED_WORK(&display->bl_work, dsi_display_bl_work_fn);
 
 	display->display_type = of_get_property(pdev->dev.of_node,
 				"label", NULL);
@@ -5677,7 +5731,7 @@ int dsi_display_dev_remove(struct platform_device *pdev)
 
 	if (display->bl_workq) {
 		/* the worker itself takes panel_lock, so do not hold it here */
-		cancel_work_sync(&display->bl_work);
+		cancel_delayed_work_sync(&display->bl_work);
 		flush_workqueue(display->bl_workq);
 		destroy_workqueue(display->bl_workq);
 		display->bl_workq = NULL;
