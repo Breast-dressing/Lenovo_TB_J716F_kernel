@@ -11,6 +11,9 @@
 #include "dsi_clk.h"
 #include "dsi_defs.h"
 
+/* bring-up trace, defined in dsi_panel.c */
+void dsi_bl_log(const char *fmt, ...);
+
 struct dsi_core_clks {
 	struct dsi_core_clk_info clks;
 	u32 bus_handle;
@@ -1223,6 +1226,10 @@ int dsi_clk_req_state(void *client, enum dsi_clk_type clk,
 		 c->core_clk_state, c->link_refcount, c->link_clk_state);
 
 	if (changed) {
+		dsi_bl_log("CLK core=%d/%d link=%d/%d new=%d st=%d %s",
+			   c->core_clk_state, c->core_refcount,
+			   c->link_clk_state, c->link_refcount,
+			   state, clk, current->comm);
 		rc = dsi_recheck_clk_state(mngr);
 		if (rc)
 			DSI_ERR("Failed to adjust clock state rc = %d\n", rc);

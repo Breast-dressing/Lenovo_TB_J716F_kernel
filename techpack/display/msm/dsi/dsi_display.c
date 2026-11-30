@@ -340,6 +340,8 @@ static int dsi_display_cmd_engine_enable(struct dsi_display *display)
 		goto done;
 	}
 
+	dsi_bl_log("ENG on %s", current->comm);
+
 	display_for_each_ctrl(i, display) {
 		ctrl = &display->ctrl[i];
 		if (!ctrl->ctrl || (ctrl == m_ctrl))
@@ -379,6 +381,8 @@ static int dsi_display_cmd_engine_disable(struct dsi_display *display)
 		display->cmd_engine_refcount--;
 		goto done;
 	}
+
+	dsi_bl_log("ENG off %s", current->comm);
 
 	display_for_each_ctrl(i, display) {
 		ctrl = &display->ctrl[i];
@@ -2994,12 +2998,14 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host,
 {
 	struct dsi_display *display;
 	int rc = 0, ret = 0;
+	ktime_t t0;
 
 	if (!host || !msg) {
 		DSI_ERR("Invalid params\n");
 		return 0;
 	}
 
+	t0 = ktime_get();
 	display = to_dsi_display(host);
 
 	/* Avoid sending DCS commands when ESD recovery is pending */
@@ -3077,6 +3083,15 @@ error_disable_clks:
 		       display->name, ret);
 	}
 error:
+	if (msg->tx_buf && msg->tx_len) {
+		u8 cmd = ((const u8 *)msg->tx_buf)[0];
+
+		if ((cmd == 0x51 || cmd == 0xc2) &&
+		    ktime_to_us(ktime_get() - t0) > 12000)
+			dsi_bl_log("XFER slow %lluus c=%02x rc=%d %s",
+				   ktime_to_us(ktime_get() - t0), cmd, rc,
+				   current->comm);
+	}
 	return rc;
 }
 
@@ -6954,6 +6969,8 @@ int dsi_display_set_mode(struct dsi_display *display,
 	adj_mode = *mode;
 	timing = adj_mode.timing;
 	adjust_timing_by_ctrl_count(display, &adj_mode);
+
+	dsi_bl_log("SETMODE %uHz flags=%x", timing.refresh_rate, flags);
 
 	if (!display->panel->cur_mode) {
 		display->panel->cur_mode =

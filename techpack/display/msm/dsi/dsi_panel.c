@@ -33,7 +33,7 @@
  * ring in kernel memory and published through world readable nodes instead:
  * they can be read with cat, no root and no policy involved.
  */
-#define DSI_BL_LOG_LINES	512
+#define DSI_BL_LOG_LINES	1024
 #define DSI_BL_LOG_LINE		192
 
 static char dsi_bl_log_ring[DSI_BL_LOG_LINES][DSI_BL_LOG_LINE];
