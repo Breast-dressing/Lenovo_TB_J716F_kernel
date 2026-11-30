@@ -316,6 +316,8 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl, u8 hbm);
 /* bring-up trace, kept in memory and published through /proc/bl_log */
 void dsi_bl_log(const char *fmt, ...);
 int dsi_bl_log_dump(char *dst, size_t size);
+int dsi_bl_log_dump_tail(char *dst, size_t size);
+void dsi_bl_log_flush(void);
 void dsi_bl_log_init(void);
 
 int dsi_panel_update_pps(struct dsi_panel *panel);

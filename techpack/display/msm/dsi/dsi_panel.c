@@ -88,6 +88,44 @@ int dsi_bl_log_dump(char *dst, size_t size)
 }
 EXPORT_SYMBOL(dsi_bl_log_dump);
 
+/* newest lines that fit, in order; used where only a window is shown */
+int dsi_bl_log_dump_tail(char *dst, size_t size)
+{
+	unsigned long flags;
+	size_t n = 0, need = 0;
+	int idx[128];
+	int m = 0, j;
+
+	if (size < 2)
+		return 0;
+
+	spin_lock_irqsave(&dsi_bl_log_lock, flags);
+	for (j = 0; j < DSI_BL_LOG_LINES && m < ARRAY_SIZE(idx); j++) {
+		int k = (dsi_bl_log_head - 1 - j + 2 * DSI_BL_LOG_LINES) %
+			DSI_BL_LOG_LINES;
+		const char *s = dsi_bl_log_ring[k];
+		size_t l;
+
+		if (!s[0])
+			continue;
+		l = strlen(s) + 1;
+		if (need + l > size - 1)
+			break;
+		need += l;
+		idx[m++] = k;
+	}
+
+	for (j = m - 1; j >= 0; j--) {
+		const char *s = dsi_bl_log_ring[idx[j]];
+
+		n += scnprintf(dst + n, size - n, "%s\n", s);
+	}
+	spin_unlock_irqrestore(&dsi_bl_log_lock, flags);
+
+	return n;
+}
+EXPORT_SYMBOL(dsi_bl_log_dump_tail);
+
 struct dsi_bl_snap {
 	char *buf;
 	size_t len;
@@ -166,20 +204,32 @@ static void dsi_bl_log_to_file(const char *buf, size_t len)
 	filp_close(f, NULL);
 }
 
+/*
+ * Write the whole ring out. Meant to be called from a path that runs in the
+ * context of a userspace process, so the file is created by that process and
+ * not by the kernel on behalf of system_server.
+ */
+void dsi_bl_log_flush(void)
+{
+	size_t size = DSI_BL_LOG_LINES * DSI_BL_LOG_LINE + 1;
+	char *buf = kmalloc(size, GFP_KERNEL);
+
+	if (!buf)
+		return;
+
+	dsi_bl_log_to_file(buf, dsi_bl_log_dump(buf, size));
+	kfree(buf);
+}
+EXPORT_SYMBOL(dsi_bl_log_flush);
+
 static int dsi_bl_sysctl_handler(struct ctl_table *table, int write,
 				 void __user *buffer, size_t *lenp,
 				 loff_t *ppos)
 {
 	if (!write) {
-		size_t size = DSI_BL_LOG_LINES * DSI_BL_LOG_LINE + 1;
-		char *all = kmalloc(size, GFP_KERNEL);
 		int n;
 
-		if (all) {
-			n = dsi_bl_log_dump(all, size);
-			dsi_bl_log_to_file(all, n);
-			kfree(all);
-		}
+		dsi_bl_log_flush();
 
 		n = dsi_bl_log_dump(dsi_bl_sysctl_buf,
 				    sizeof(dsi_bl_sysctl_buf) - 1);
