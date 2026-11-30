@@ -66,6 +66,52 @@ static const struct drm_prop_enum_list e_frame_trigger_mode[] = {
 	{FRAME_DONE_WAIT_POSTED_START, "posted_start"},
 };
 
+/*
+ * The brightness gate (allow_bl_update) exists so that a level written before
+ * the panel has produced its first frame is cached instead of sent. A single
+ * callback is supposed to open it, sde_connector_helper_bridge_enable(), and
+ * on this panel that callback does not arrive after the panel comes up: the
+ * DSI bridge skips it, so the gate stays shut for the whole uptime and every
+ * brightness write ends up in unset_bl_level instead of the panel. The slider
+ * then moves, nothing happens, and the value is only latched the next time
+ * something else happens to walk the enable path - the "jumps once and stays
+ * there" behaviour.
+ *
+ * The panel state itself is the authority: if it is lit, the first frame is
+ * long gone and there is no reason left to cache. Reopen the gate from here
+ * so the class device path keeps working regardless of who forgot to run.
+ */
+static bool sde_backlight_panel_is_lit(struct dsi_display *display)
+{
+	if (!display || !display->panel)
+		return false;
+
+	/* Panel enabled by us, or handed over lit by continuous splash. */
+	return dsi_panel_initialized(display->panel) ||
+		display->is_cont_splash_enabled;
+}
+
+static void sde_backlight_reopen_gate(struct sde_connector *c_conn)
+{
+	struct backlight_device *bd = c_conn->bl_device;
+
+	if (c_conn->allow_bl_update)
+		return;
+
+	c_conn->allow_bl_update = true;
+
+	if (!bd)
+		return;
+
+	/*
+	 * Keep the class device consistent with the gate: bridge_disable()
+	 * blanks these when it closes the gate, and if enable never ran they
+	 * are still blank, which would zero the level on the way in.
+	 */
+	bd->props.power = FB_BLANK_UNBLANK;
+	bd->props.state &= ~(BL_CORE_FBBLANK | BL_CORE_SUSPENDED);
+}
+
 static int sde_backlight_device_update_status(struct backlight_device *bd)
 {
 	int brightness;
@@ -76,6 +122,12 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	int rc = 0;
 	int hbm;
 
+	c_conn = bl_get_data(bd);
+	display = (struct dsi_display *) c_conn->display;
+
+	if (sde_backlight_panel_is_lit(display))
+		sde_backlight_reopen_gate(c_conn);
+
 	brightness = bd->props.brightness;
 	hbm = bd->props.hbm;
 
@@ -84,8 +136,6 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 			(bd->props.state & BL_CORE_SUSPENDED))
 		brightness = 0;
 
-	c_conn = bl_get_data(bd);
-	display = (struct dsi_display *) c_conn->display;
 	if (brightness > display->panel->bl_config.bl_max_level)
 		brightness = display->panel->bl_config.bl_max_level;
 
@@ -95,24 +145,6 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	if (!bl_lvl && brightness)
 		bl_lvl = 1;
-
-	/*
-	 * Temporary trace. Every writer of the backlight is logged with the
-	 * state that decides whether the level goes out now or is cached for
-	 * the commit, so the sequence around a slider release can be read
-	 * off a dmesg instead of guessed at.
-	 */
-	{
-		static int blc_cnt;
-
-		if (blc_cnt < 400) {
-			blc_cnt++;
-			pr_info("BLC us b=%d lvl=%d allow=%d unset=%d pwr=%d st=%x hbm=%d %s\n",
-				brightness, bl_lvl, c_conn->allow_bl_update,
-				c_conn->unset_bl_level, bd->props.power,
-				bd->props.state, hbm, current->comm);
-		}
-	}
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
@@ -183,104 +215,6 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 	display_count++;
 
 	return 0;
-}
-
-/*
- * Temporary bring-up aid, to be removed once the brightness path is fixed.
- *
- * The panel can only be driven with adb commands from the host, and that is
- * not available here, so the kernel sweeps the backlight itself a few
- * seconds after the panel comes up and the result is read off the screen:
- *
- *   phase 1 - panel level written straight through ops.set_backlight(),
- *             which bypasses the backlight class device entirely. Six
- *             alternating jumps between a dim and a bright level.
- *   phase 2 - the same sweep through backlight_update_status(), i.e. the
- *             exact path a brightness slider drag takes, but as a fine
- *             ramp instead of jumps.
- *
- * If phase 1 is clean and phase 2 glitches, the connector layer is at
- * fault. If both glitch, the DSI write path or the panel latch is.
- */
-static struct delayed_work sde_bl_sweep_work;
-static struct workqueue_struct *sde_bl_sweep_wq;
-static struct sde_connector *sde_bl_sweep_conn;
-static bool sde_bl_sweep_queued;
-
-static void sde_bl_sweep_direct(struct sde_connector *c_conn)
-{
-	int cycle, lvl;
-
-	if (!c_conn->ops.set_backlight)
-		return;
-
-	for (cycle = 0; cycle < 3; cycle++) {
-		for (lvl = 150; lvl <= 1700; lvl += 50) {
-			c_conn->ops.set_backlight(&c_conn->base,
-						  c_conn->display, lvl, 0);
-			msleep(30);
-		}
-
-		for (lvl = 1700; lvl >= 150; lvl -= 50) {
-			c_conn->ops.set_backlight(&c_conn->base,
-						  c_conn->display, lvl, 0);
-			msleep(30);
-		}
-	}
-}
-
-static void sde_bl_sweep_connector(struct sde_connector *c_conn)
-{
-	struct backlight_device *bd = c_conn->bl_device;
-	int cycle, lvl;
-
-	if (!bd)
-		return;
-
-	/*
-	 * The previous build drove this path with the connector in whatever
-	 * state the framework had left it in and nothing happened at all,
-	 * which means the level was cached instead of written. Force the
-	 * gate open so the path itself is measured, not the gate.
-	 */
-	c_conn->allow_bl_update = true;
-	bd->props.power = FB_BLANK_UNBLANK;
-	bd->props.state &= ~(BL_CORE_FBBLANK | BL_CORE_SUSPENDED);
-
-	for (cycle = 0; cycle < 3; cycle++) {
-		for (lvl = 150; lvl <= 1700; lvl += 50) {
-			bd->props.brightness = mult_frac(lvl, 255, 2047);
-			backlight_update_status(bd);
-			msleep(30);
-		}
-
-		for (lvl = 1700; lvl >= 150; lvl -= 50) {
-			bd->props.brightness = mult_frac(lvl, 255, 2047);
-			backlight_update_status(bd);
-			msleep(30);
-		}
-	}
-
-	bd->props.brightness = mult_frac(900, 255, 2047);
-	backlight_update_status(bd);
-}
-
-static void sde_bl_sweep_fn(struct work_struct *work)
-{
-	struct sde_connector *c_conn = sde_bl_sweep_conn;
-
-	if (!c_conn || !c_conn->bl_device)
-		return;
-
-	msleep(2000);
-
-	/* phase 1: fine fast ramp, straight to the panel */
-	sde_bl_sweep_direct(c_conn);
-
-	msleep(3000);
-
-	/* phase 2: same ramp through the backlight class device */
-	sde_bl_sweep_connector(c_conn);
 }
 
 int sde_connector_trigger_event(void *drm_connector,
@@ -706,6 +640,9 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 
 	bl_config = &dsi_display->panel->bl_config;
 
+	if (sde_backlight_panel_is_lit(dsi_display))
+		sde_backlight_reopen_gate(c_conn);
+
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_config->bl_level;
 		return 0;
@@ -722,17 +659,6 @@ static int _sde_connector_update_bl_scale(struct sde_connector *c_conn)
 	SDE_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_level = %u\n",
 		bl_config->bl_scale, bl_config->bl_scale_sv,
 		bl_config->bl_level);
-
-	{
-		static int blc_cnt2;
-
-		if (blc_cnt2 < 200) {
-			blc_cnt2++;
-			pr_info("BLC scale lvl=%d unset=%d allow=%d %s\n",
-				bl_config->bl_level, c_conn->unset_bl_level,
-				c_conn->allow_bl_update, current->comm);
-		}
-	}
 
 	rc = c_conn->ops.set_backlight(&c_conn->base,
 			dsi_display, bl_config->bl_level, 0);
@@ -1045,20 +971,6 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 		backlight_update_status(c_conn->bl_device);
 	}
 	c_conn->panel_dead = false;
-
-	if (!sde_bl_sweep_queued && c_conn->bl_device) {
-		sde_bl_sweep_queued = true;
-		sde_bl_sweep_conn = c_conn;
-		INIT_DELAYED_WORK(&sde_bl_sweep_work, sde_bl_sweep_fn);
-		/*
-		 * The sweep sleeps for about twenty seconds, so it must not run
-		 * on the system workqueue.
-		 */
-		sde_bl_sweep_wq = alloc_ordered_workqueue("sde_bl_sweep", 0);
-		if (sde_bl_sweep_wq)
-			queue_delayed_work(sde_bl_sweep_wq, &sde_bl_sweep_work,
-					   15 * HZ);
-	}
 }
 
 int sde_connector_clk_ctrl(struct drm_connector *connector, bool enable)

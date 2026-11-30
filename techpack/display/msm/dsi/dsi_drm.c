@@ -230,13 +230,24 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
 		return;
 	}
 
+	display = c_bridge->display;
+
 	if (c_bridge->dsi_mode.dsi_mode_flags &
 			(DSI_MODE_FLAG_SEAMLESS | DSI_MODE_FLAG_VRR |
 			 DSI_MODE_FLAG_DYN_CLK)) {
 		DSI_DEBUG("[%d] seamless enable\n", c_bridge->id);
+		/*
+		 * Nothing was torn down on a seamless switch, so there is no
+		 * post-enable to run, but the connector still has to be told
+		 * the display is up. That call is what opens the backlight
+		 * gate and flushes the level cached while it was closed;
+		 * skipping it leaves brightness dead until the next full
+		 * teardown.
+		 */
+		if (display && display->drm_conn)
+			sde_connector_helper_bridge_enable(display->drm_conn);
 		return;
 	}
-	display = c_bridge->display;
 
 	rc = dsi_display_post_enable(display);
 	if (rc)
