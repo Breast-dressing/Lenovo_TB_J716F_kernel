@@ -955,16 +955,36 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		rc = mipi_dsi_dcs_write(dsi, 0xc2, dcs_payload,
 					sizeof(dcs_payload));
 	} else {
-		/*
-		 * 0x51 alone, the same two bytes the stock kernel sends. Its
-		 * dsi_panel_set_backlight() calls a helper that builds
-		 * { low, high } and writes 0x51 with exactly that payload; it
-		 * never touches 0x53 here. The panel already gets 0x53 0x28
-		 * from the on sequence in the dtbo, and writing it again on
-		 * every step re-arms the panel's dimming engine, which is
-		 * what makes a drag flicker.
-		 */
 		u8 payload[2];
+
+		/*
+		 * The on sequence leaves the panel at 0x53 0x28, i.e. smooth
+		 * dimming enabled. Samsung's helper spells the bit out: 0x28 is
+		 * "normal + smooth dimming on", 0x20 is "normal + smooth
+		 * dimming off". With it on, a 0x51 only starts a ramp towards
+		 * the new level. A drag writes a new target every frame, so the
+		 * panel spends the whole gesture chasing a level it never gets
+		 * to and the eye sees the brightness bounce between the
+		 * intermediate values - which is exactly the reported symptom,
+		 * and why a single step looks fine while a fast drag flickers.
+		 *
+		 * Clearing the bit once per panel-on makes every 0x51 land
+		 * immediately. It is written only while the state is unknown
+		 * (right after panel on), never per step, so it cannot re-arm
+		 * anything in the middle of a drag.
+		 */
+		if (!panel->bl_config.smooth_dim_off) {
+			u8 dim = 0x20;
+
+			rc = mipi_dsi_dcs_write(dsi, 0x53, &dim, sizeof(dim));
+			if (rc < 0) {
+				DSI_ERR("failed to clear smooth dimming rc=%d\n",
+					rc);
+				return rc;
+			}
+			panel->bl_config.smooth_dim_off = true;
+			dsi_bl_log("dim smooth off");
+		}
 
 		payload[0] = bl_lvl & 0xff;
 		payload[1] = bl_lvl >> 8;
@@ -4803,8 +4823,15 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_ON cmds, rc=%d\n",
 		       panel->name, rc);
-	else
+	else {
 		panel->panel_initialized = true;
+		/*
+		 * The on sequence set 0x53 back to 0x28 (smooth dimming on),
+		 * so forget the cached state and clear it again on the next
+		 * brightness write.
+		 */
+		panel->bl_config.smooth_dim_off = false;
+	}
 
 	dsi_bl_log("panel ON rc=%d init=%d", rc, panel->panel_initialized);
 	DSI_INFO("%s: panel on\n",__func__);

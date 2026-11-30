@@ -124,6 +124,8 @@ struct dsi_backlight_config {
 	bool bl_inverted_dbv;
 	u32 bl_dcs_subtype;
 	bool hbm_on;
+	/* set once per panel-on after clearing 0x53 bit3 (smooth dimming) */
+	bool smooth_dim_off;
 
 	int en_gpio;
 	/* PWM params */
