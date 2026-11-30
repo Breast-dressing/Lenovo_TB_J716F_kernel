@@ -60,7 +60,11 @@ void dsi_bl_log(const char *fmt, ...)
 		 ktime_to_ms(ktime_get()), msg);
 	line[sizeof(line) - 1] = '\0';
 
-	pr_info("BLDBG %s\n", line);
+	/*
+	 * Ring only: printing every line to the serial console runs inside
+	 * panel_lock, right between the DCS write and the clock shutdown,
+	 * which is exactly the timing this trace is meant to observe.
+	 */
 
 	spin_lock_irqsave(&dsi_bl_log_lock, flags);
 	memcpy(dsi_bl_log_ring[dsi_bl_log_head], line, sizeof(line));

@@ -254,10 +254,6 @@ static int dsi_display_bl_write(struct dsi_display *dsi_display, u32 bl_lvl,
 	if (rc)
 		DSI_ERR("unable to set backlight\n");
 
-	dsi_display->bl_check_sent = (u32)bl_temp;
-	schedule_delayed_work(&dsi_display->bl_check_work,
-			      msecs_to_jiffies(400));
-
 	rc = dsi_display_clk_ctrl(dsi_display->dsi_clk_handle,
 			DSI_CORE_CLK, DSI_CLK_OFF);
 	if (rc) {
@@ -293,41 +289,6 @@ static void dsi_display_bl_work_fn(struct work_struct *work)
 	}
 }
 
-/*
- * Runs 400 ms after the last brightness write of a burst, i.e. when the
- * panel has had plenty of frames to settle. Reads DCS 0x52 back and puts
- * both numbers in the ring: if the panel holds a different level than the
- * one we sent, the write went missing on the wire and no amount of value
- * scaling will help.
- */
-static void dsi_display_bl_check_fn(struct work_struct *work)
-{
-	struct dsi_display *dsi_display =
-		container_of(work, struct dsi_display, bl_check_work.work);
-	struct dsi_panel *panel = dsi_display->panel;
-	u16 rb = 0;
-	int rc;
-
-	if (!panel)
-		return;
-
-	mutex_lock(&panel->panel_lock);
-	if (!dsi_panel_initialized(panel)) {
-		mutex_unlock(&panel->panel_lock);
-		return;
-	}
-
-	dsi_display_clk_ctrl(dsi_display->dsi_clk_handle, DSI_CORE_CLK,
-			     DSI_CLK_ON);
-	rc = mipi_dsi_dcs_get_display_brightness(&panel->mipi_device, &rb);
-	dsi_display_clk_ctrl(dsi_display->dsi_clk_handle, DSI_CORE_CLK,
-			     DSI_CLK_OFF);
-	mutex_unlock(&panel->panel_lock);
-
-	dsi_bl_log("blchk sent=%u rb=0x%04x lo=%u hi=%u rc=%d",
-		   dsi_display->bl_check_sent, rb, rb & 0xff, rb >> 8, rc);
-}
-
 int dsi_display_set_backlight(struct drm_connector *connector,
 		void *display, u32 bl_lvl, u8 hbm)
 {
@@ -337,25 +298,11 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		return -EINVAL;
 
 	/*
-	 * Before bind the queue does not exist yet; the handoff path needs the
-	 * level to land before the first frame, so write it inline.
+	 * Write inline, from the caller, exactly the way the stock kernel
+	 * does. Deferring it to a worker moved the DCS packet off the
+	 * caller's frame boundary and was never any better than this.
 	 */
-	if (!dsi_display->bl_workq)
-		return dsi_display_bl_write(dsi_display, bl_lvl, hbm);
-
-	mutex_lock(&dsi_display->bl_lock);
-	if (dsi_display->bl_pending &&
-	    dsi_display->bl_pending_level != bl_lvl)
-		dsi_bl_log("blq replace %u with %u",
-			   dsi_display->bl_pending_level, bl_lvl);
-	dsi_display->bl_pending_level = bl_lvl;
-	dsi_display->bl_pending_hbm = hbm;
-	dsi_display->bl_pending = true;
-	mutex_unlock(&dsi_display->bl_lock);
-
-	queue_work(dsi_display->bl_workq, &dsi_display->bl_work);
-
-	return 0;
+	return dsi_display_bl_write(dsi_display, bl_lvl, hbm);
 }
 
 static int dsi_display_cmd_engine_enable(struct dsi_display *display)
@@ -5618,7 +5565,6 @@ int dsi_display_dev_probe(struct platform_device *pdev)
 	}
 	mutex_init(&display->bl_lock);
 	INIT_WORK(&display->bl_work, dsi_display_bl_work_fn);
-	INIT_DELAYED_WORK(&display->bl_check_work, dsi_display_bl_check_fn);
 
 	display->display_type = of_get_property(pdev->dev.of_node,
 				"label", NULL);
@@ -5731,7 +5677,6 @@ int dsi_display_dev_remove(struct platform_device *pdev)
 
 	if (display->bl_workq) {
 		/* the worker itself takes panel_lock, so do not hold it here */
-		cancel_delayed_work_sync(&display->bl_check_work);
 		cancel_work_sync(&display->bl_work);
 		flush_workqueue(display->bl_workq);
 		destroy_workqueue(display->bl_workq);
