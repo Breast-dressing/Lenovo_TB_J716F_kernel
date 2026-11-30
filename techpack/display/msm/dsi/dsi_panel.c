@@ -8,9 +8,8 @@
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 #include <linux/pwm.h>
-#include <linux/workqueue.h>
 #include <linux/ktime.h>
-#include <linux/jiffies.h>
+#include <linux/sched.h>
 #include <video/mipi_display.h>
 
 #include "dsi_panel.h"
@@ -662,17 +661,8 @@ static int dsi_panel_dcs_set_display_brightness_c2(struct mipi_dsi_device *dsi,
 */
 
 
-/*
- * One display frame is about 16 ms, and the panel spends a few of them
- * walking its own dimming ramp to a level it was given. Space the writes
- * out so a ramp gets a chance to finish instead of being restarted by the
- * next request.
- */
-#define DSI_BL_MIN_INTERVAL_NS	33000000LL	/* 30 Hz */
-
-static void dsi_panel_bl_trail_work(struct work_struct *work);
-
-static int dsi_panel_bl_dcs_write(struct dsi_panel *panel, u32 bl_lvl)
+static int dsi_panel_update_backlight(struct dsi_panel *panel,
+	u32 bl_lvl, u8 hbm)
 {
 	int rc = 0;
 	struct mipi_dsi_device *dsi;
@@ -683,8 +673,9 @@ static int dsi_panel_bl_dcs_write(struct dsi_panel *panel, u32 bl_lvl)
 	 * controller restarts its ramp every time that byte is written, which
 	 * is why a brightness ramp stuttered while the slider moved. The
 	 * vendor driver writes 0x53 once from the on command and never again
-	 * from here.
+	 * from here, so do the same and leave HBM out of this path.
 	 */
+	(void)hbm;
 
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
@@ -721,91 +712,46 @@ static int dsi_panel_bl_dcs_write(struct dsi_panel *panel, u32 bl_lvl)
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
-	DSI_DEBUG("bl send %u, rc %d\n", bl_lvl, rc);
-
 	/*
-	 * The bottom of the slider is where the panel goes dark on this unit,
-	 * so report the level actually handed to the controller while it is
-	 * down there. Capped, a slider drag hits it a few dozen times.
+	 * The write returning 0 only means the controller accepted the bytes.
+	 * 0x52 is what the panel itself says it is on, so it separates "we sent
+	 * the wrong number" from "the panel did not keep it": a value that
+	 * matches the request all the way through a drag means the register is
+	 * right and the flicker is in the panel or further up; a value that
+	 * lags, wraps or never answers means the command is being lost on the
+	 * way out. Also logged: the mode the panel is in, whether an ESD
+	 * recovery is running (commands are dropped then) and who wrote.
 	 */
-	if (bl_lvl < 80) {
-		static int low_dbg;
+	{
+		static s64 prev_ns;
+		static int read_fail;
+		u16 rd = 0;
+		int rb = -1;
+		s64 now, dt;
 
-		if (low_dbg < 24) {
-			low_dbg++;
-			DSI_INFO("bl low %u, rc %d\n", bl_lvl, rc);
+		now = ktime_get_ns();
+		dt = prev_ns ? (now - prev_ns) / 1000 : 0;
+		prev_ns = now;
+
+		if (!rc && read_fail < 3) {
+			int rrc = mipi_dsi_dcs_get_display_brightness(dsi, &rd);
+
+			if (!rrc)
+				/* 0x52 comes back msb first */
+				rb = ((rd & 0xff) << 8) | (rd >> 8);
+			else {
+				rb = rrc;
+				read_fail++;
+			}
 		}
+
+		DSI_INFO("blw %u r %d pm %d esd %d dt %lld %s\n",
+			 bl_lvl, rb, panel->power_mode,
+			 atomic_read(&panel->esd_recovery_pending),
+			 dt, current->comm);
 	}
 
 	return rc;
-}
-
-static int dsi_panel_update_backlight(struct dsi_panel *panel,
-	u32 bl_lvl, u8 hbm)
-{
-	struct dsi_backlight_config *bl;
-	s64 now, left;
-	int rc;
-
-	(void)hbm;
-	if (!panel)
-		return -EINVAL;
-
-	bl = &panel->bl_config;
-	now = ktime_get_ns();
-
-	/*
-	 * Too soon after the last write: remember the level and let the
-	 * trailing work push it once the panel has had time to move. Without
-	 * this the request the user ends on can be the one that gets skipped.
-	 */
-	if (bl->bl_sent_ns && bl_lvl != bl->bl_sent_level &&
-	    now - bl->bl_sent_ns < DSI_BL_MIN_INTERVAL_NS) {
-		bl->bl_trail_level = bl_lvl;
-
-		left = DSI_BL_MIN_INTERVAL_NS - (now - bl->bl_sent_ns);
-		if (!bl->bl_trail_armed) {
-			bl->bl_trail_armed = true;
-			schedule_delayed_work(&bl->bl_trail_work,
-					      nsecs_to_jiffies(left) + 1);
-		}
-
-		return 0;
-	}
-
-	rc = dsi_panel_bl_dcs_write(panel, bl_lvl);
-	if (!rc) {
-		bl->bl_sent_level = bl_lvl;
-		bl->bl_sent_ns = now;
-	}
-
-	return rc;
-}
-
-static void dsi_panel_bl_trail_work(struct work_struct *work)
-{
-	struct dsi_backlight_config *bl = container_of(work,
-			struct dsi_backlight_config, bl_trail_work.work);
-	struct dsi_panel *panel = container_of(bl, struct dsi_panel, bl_config);
-	u32 lvl;
-
-	/*
-	 * The caller of the last write holds panel_lock, so this cannot run
-	 * between the check and the transfer of a level that is already on
-	 * its way out.
-	 */
-	mutex_lock(&panel->panel_lock);
-
-	bl->bl_trail_armed = false;
-	lvl = bl->bl_trail_level;
-
-	if (dsi_panel_initialized(panel) && lvl != bl->bl_sent_level &&
-	    !dsi_panel_bl_dcs_write(panel, lvl)) {
-		bl->bl_sent_level = lvl;
-		bl->bl_sent_ns = ktime_get_ns();
-	}
-
-	mutex_unlock(&panel->panel_lock);
 }
 
 static int dsi_panel_update_pwm_backlight(struct dsi_panel *panel,
@@ -953,7 +899,6 @@ static int dsi_panel_bl_register(struct dsi_panel *panel)
 		rc = dsi_panel_wled_register(panel, bl);
 		break;
 	case DSI_BACKLIGHT_DCS:
-		INIT_DELAYED_WORK(&bl->bl_trail_work, dsi_panel_bl_trail_work);
 		break;
 	case DSI_BACKLIGHT_EXTERNAL:
 		break;
@@ -3639,9 +3584,6 @@ error:
 
 void dsi_panel_put(struct dsi_panel *panel)
 {
-	if (panel->bl_config.type == DSI_BACKLIGHT_DCS)
-		cancel_delayed_work_sync(&panel->bl_config.bl_trail_work);
-
 	drm_panel_remove(&panel->drm_panel);
 
 	/* free resources allocated for ESD check */
@@ -4690,16 +4632,6 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	if (!panel) {
 		DSI_ERR("invalid params\n");
 		return -EINVAL;
-	}
-
-	/*
-	 * Drop any level still waiting for its turn; it belongs to a screen
-	 * that is about to be turned off. Cancelled before panel_lock is
-	 * taken, the work takes it too.
-	 */
-	if (panel->bl_config.type == DSI_BACKLIGHT_DCS) {
-		cancel_delayed_work_sync(&panel->bl_config.bl_trail_work);
-		panel->bl_config.bl_trail_armed = false;
 	}
 
 	mutex_lock(&panel->panel_lock);

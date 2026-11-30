@@ -125,20 +125,6 @@ struct dsi_backlight_config {
 	u32 bl_dcs_subtype;
 	bool hbm_on;
 
-	/*
-	 * A slider drag reaches this driver as one request per display frame,
-	 * but the panel needs several frames to walk its own dimming ramp to
-	 * a new level. Writing every frame restarts that ramp before it lands,
-	 * so the panel hovers between two values. Keep the pace down to what
-	 * the panel can follow and let the trailing request go out afterwards,
-	 * so the level the user let go of is always the one that gets shown.
-	 */
-	struct delayed_work bl_trail_work;
-	u32 bl_sent_level;
-	s64 bl_sent_ns;
-	u32 bl_trail_level;
-	bool bl_trail_armed;
-
 	int en_gpio;
 	/* PWM params */
 	struct pwm_device *pwm_bl;
