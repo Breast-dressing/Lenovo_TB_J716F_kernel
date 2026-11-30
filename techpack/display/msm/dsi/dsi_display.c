@@ -195,19 +195,13 @@ void dsi_rect_intersect(const struct dsi_rect *r1,
 	}
 }
 
-int dsi_display_set_backlight(struct drm_connector *connector,
-		void *display, u32 bl_lvl, u8 hbm)
+static int dsi_display_bl_write(struct dsi_display *dsi_display, u32 bl_lvl,
+				u8 hbm)
 {
-	struct dsi_display *dsi_display = display;
-	struct dsi_panel *panel;
+	struct dsi_panel *panel = dsi_display->panel;
 	u32 bl_scale, bl_scale_sv;
 	u64 bl_temp;
 	int rc = 0;
-
-	if (dsi_display == NULL || dsi_display->panel == NULL)
-		return -EINVAL;
-
-	panel = dsi_display->panel;
 
 	mutex_lock(&panel->panel_lock);
 	if (!dsi_panel_initialized(panel)) {
@@ -271,6 +265,58 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 error:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
+}
+
+static void dsi_display_bl_work_fn(struct work_struct *work)
+{
+	struct dsi_display *dsi_display =
+		container_of(work, struct dsi_display, bl_work);
+	u32 lvl;
+	u8 hbm;
+
+	for (;;) {
+		mutex_lock(&dsi_display->bl_lock);
+		if (!dsi_display->bl_pending) {
+			mutex_unlock(&dsi_display->bl_lock);
+			break;
+		}
+		lvl = dsi_display->bl_pending_level;
+		hbm = dsi_display->bl_pending_hbm;
+		dsi_display->bl_pending = false;
+		mutex_unlock(&dsi_display->bl_lock);
+
+		dsi_display_bl_write(dsi_display, lvl, hbm);
+	}
+}
+
+int dsi_display_set_backlight(struct drm_connector *connector,
+		void *display, u32 bl_lvl, u8 hbm)
+{
+	struct dsi_display *dsi_display = display;
+
+	if (dsi_display == NULL || dsi_display->panel == NULL)
+		return -EINVAL;
+
+	/*
+	 * Before bind the queue does not exist yet; the handoff path needs the
+	 * level to land before the first frame, so write it inline.
+	 */
+	if (!dsi_display->bl_workq)
+		return dsi_display_bl_write(dsi_display, bl_lvl, hbm);
+
+	mutex_lock(&dsi_display->bl_lock);
+	if (dsi_display->bl_pending &&
+	    dsi_display->bl_pending_level != bl_lvl)
+		dsi_bl_log("blq replace %u with %u",
+			   dsi_display->bl_pending_level, bl_lvl);
+	dsi_display->bl_pending_level = bl_lvl;
+	dsi_display->bl_pending_hbm = hbm;
+	dsi_display->bl_pending = true;
+	mutex_unlock(&dsi_display->bl_lock);
+
+	queue_work(dsi_display->bl_workq, &dsi_display->bl_work);
+
+	return 0;
 }
 
 static int dsi_display_cmd_engine_enable(struct dsi_display *display)
@@ -5510,6 +5556,15 @@ int dsi_display_dev_probe(struct platform_device *pdev)
 		goto end;
 	}
 
+	display->bl_workq = create_singlethread_workqueue("dsi_bl_workq");
+	if (!display->bl_workq) {
+		DSI_ERR("failed to create backlight work queue\n");
+		rc = -EINVAL;
+		goto end;
+	}
+	mutex_init(&display->bl_lock);
+	INIT_WORK(&display->bl_work, dsi_display_bl_work_fn);
+
 	display->display_type = of_get_property(pdev->dev.of_node,
 				"label", NULL);
 	if (!display->display_type)
@@ -5617,6 +5672,14 @@ int dsi_display_dev_remove(struct platform_device *pdev)
 				continue;
 			ctrl->ctrl->dma_cmd_workq = NULL;
 		}
+	}
+
+	if (display->bl_workq) {
+		/* the worker itself takes panel_lock, so do not hold it here */
+		cancel_work_sync(&display->bl_work);
+		flush_workqueue(display->bl_workq);
+		destroy_workqueue(display->bl_workq);
+		display->bl_workq = NULL;
 	}
 
 	(void)_dsi_display_dev_deinit(display);
