@@ -294,6 +294,14 @@ struct dsi_display {
 	u32 bl_pending_level;
 	u8 bl_pending_hbm;
 	bool bl_pending;
+
+	/*
+	 * After a burst of brightness writes settles, ask the panel which
+	 * level it actually latched (DCS 0x52) and compare it with the last
+	 * one we sent. A mismatch means the write was lost, not mis-scaled.
+	 */
+	struct delayed_work bl_check_work;
+	u32 bl_check_sent;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);

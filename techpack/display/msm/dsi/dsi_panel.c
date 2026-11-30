@@ -971,10 +971,11 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
-	dsi_bl_log("tx lvl=%u hbm=%u cmd=%02x rc=%d",
+	dsi_bl_log("tx lvl=%u hbm=%u cmd=%02x rc=%d rr=%u",
 		   bl_lvl, hbm,
 		   panel->bl_config.bl_dcs_subtype == 0xc2 ? 0xc2 : 0x51,
-		   (int)rc);
+		   (int)rc,
+		   panel->cur_mode ? panel->cur_mode->timing.refresh_rate : 0);
 
 	return rc;
 }
