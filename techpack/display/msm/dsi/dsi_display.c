@@ -5140,6 +5140,9 @@ static int dsi_display_bind(struct device *dev,
 		goto error;
 	}
 
+	/* world readable trace, /proc/bl_log */
+	dsi_bl_log_init();
+
 	atomic_set(&display->clkrate_change_pending, 0);
 	display->cached_clk_rate = 0;
 

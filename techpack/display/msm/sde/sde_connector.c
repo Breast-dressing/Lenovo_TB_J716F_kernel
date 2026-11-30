@@ -135,6 +135,17 @@ static const struct backlight_ops sde_backlight_device_ops = {
 	.get_brightness = sde_backlight_device_get_brightness,
 };
 
+/*
+ * Second copy of the bring-up trace, next to the backlight device itself:
+ * cat /sys/class/backlight/panel0-backlight/bl_log
+ */
+static ssize_t bl_log_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	return dsi_bl_log_dump(buf, PAGE_SIZE);
+}
+static DEVICE_ATTR_RO(bl_log);
+
 static int sde_backlight_setup(struct sde_connector *c_conn,
 					struct drm_device *dev)
 {
@@ -171,6 +182,8 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 		return -ENODEV;
 	}
 	display_count++;
+
+	device_create_file(&c_conn->bl_device->dev, &dev_attr_bl_log);
 
 	return 0;
 }

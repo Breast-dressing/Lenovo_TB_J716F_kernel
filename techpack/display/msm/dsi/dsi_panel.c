@@ -13,6 +13,8 @@
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/version.h>
+#include <linux/proc_fs.h>
+#include <linux/uaccess.h>
 #include <video/mipi_display.h>
 
 #include "dsi_panel.h"
@@ -21,39 +23,134 @@
 #include "sde_dbg.h"
 
 /*
- * Bring-up trace for a device whose adbd cannot read dmesg, kmsg or debugfs:
- * the kernel appends to a file the shell can pull instead. Only a few hundred
- * lines are kept so a stuck loop cannot fill the partition.
+ * Bring-up trace for a device whose adbd cannot read dmesg, kmsg or debugfs.
+ *
+ * Writing a file from here does not survive SELinux: the write runs in the
+ * context of whoever asked for the brightness change, and on this build that
+ * context may not create files under /data/local/tmp at all - which is why
+ * the earlier attempt left no log behind. So the lines are kept in a small
+ * ring in kernel memory and published through world readable nodes instead:
+ * they can be read with cat, no root and no policy involved.
  */
+#define DSI_BL_LOG_LINES	512
+#define DSI_BL_LOG_LINE		192
+
+static char dsi_bl_log_ring[DSI_BL_LOG_LINES][DSI_BL_LOG_LINE];
+static int dsi_bl_log_head;
+static DEFINE_SPINLOCK(dsi_bl_log_lock);
+
 void dsi_bl_log(const char *fmt, ...)
 {
-	static atomic_t seq = ATOMIC_INIT(0);
-	struct file *f;
-	char buf[224];
+	unsigned long flags;
+	char line[DSI_BL_LOG_LINE];
 	va_list args;
 	int len;
 
-	if (atomic_inc_return(&seq) > 3000)
-		return;
-
 	va_start(args, fmt);
-	len = vsnprintf(buf, sizeof(buf) - 2, fmt, args);
+	len = vsnprintf(line, sizeof(line), fmt, args);
 	va_end(args);
 
 	if (len <= 0)
 		return;
-	if (len > sizeof(buf) - 2)
-		len = sizeof(buf) - 2;
-	buf[len++] = '\n';
+	line[sizeof(line) - 1] = '\0';
 
-	f = filp_open("/data/local/tmp/bl.log",
-			O_WRONLY | O_CREAT | O_APPEND, 0644);
-	if (IS_ERR(f))
-		return;
-	kernel_write(f, buf, len, &f->f_pos);
-	filp_close(f, NULL);
+	pr_info("BLDBG %s\n", line);
+
+	spin_lock_irqsave(&dsi_bl_log_lock, flags);
+	memcpy(dsi_bl_log_ring[dsi_bl_log_head], line, sizeof(line));
+	dsi_bl_log_head = (dsi_bl_log_head + 1) % DSI_BL_LOG_LINES;
+	spin_unlock_irqrestore(&dsi_bl_log_lock, flags);
 }
 EXPORT_SYMBOL(dsi_bl_log);
+
+int dsi_bl_log_dump(char *dst, size_t size)
+{
+	unsigned long flags;
+	size_t n = 0;
+	int i;
+
+	if (!size)
+		return 0;
+
+	spin_lock_irqsave(&dsi_bl_log_lock, flags);
+	for (i = 0; i < DSI_BL_LOG_LINES && n + 1 < size; i++) {
+		const char *s = dsi_bl_log_ring[(dsi_bl_log_head + i) %
+						DSI_BL_LOG_LINES];
+
+		if (!s[0])
+			continue;
+		n += scnprintf(dst + n, size - n, "%s\n", s);
+	}
+	spin_unlock_irqrestore(&dsi_bl_log_lock, flags);
+
+	return n;
+}
+EXPORT_SYMBOL(dsi_bl_log_dump);
+
+struct dsi_bl_snap {
+	char *buf;
+	size_t len;
+};
+
+static int dsi_bl_proc_open(struct inode *inode, struct file *file)
+{
+	struct dsi_bl_snap *snap;
+	size_t size = DSI_BL_LOG_LINES * DSI_BL_LOG_LINE + 1;
+
+	snap = kzalloc(sizeof(*snap), GFP_KERNEL);
+	if (!snap)
+		return -ENOMEM;
+	snap->buf = kzalloc(size, GFP_KERNEL);
+	if (!snap->buf) {
+		kfree(snap);
+		return -ENOMEM;
+	}
+	snap->len = dsi_bl_log_dump(snap->buf, size);
+	file->private_data = snap;
+
+	return 0;
+}
+
+static ssize_t dsi_bl_proc_read(struct file *file, char __user *ubuf,
+				size_t count, loff_t *ppos)
+{
+	struct dsi_bl_snap *snap = file->private_data;
+
+	return simple_read_from_buffer(ubuf, count, ppos, snap->buf,
+				       snap->len);
+}
+
+static int dsi_bl_proc_release(struct inode *inode, struct file *file)
+{
+	struct dsi_bl_snap *snap = file->private_data;
+
+	if (snap) {
+		kfree(snap->buf);
+		kfree(snap);
+	}
+
+	return 0;
+}
+
+static const struct file_operations dsi_bl_proc_fops = {
+	.owner = THIS_MODULE,
+	.open = dsi_bl_proc_open,
+	.read = dsi_bl_proc_read,
+	.release = dsi_bl_proc_release,
+	.llseek = default_llseek,
+};
+
+void dsi_bl_log_init(void)
+{
+	static bool registered;
+
+	if (registered)
+		return;
+	registered = true;
+
+	proc_create("bl_log", 0444, NULL, &dsi_bl_proc_fops);
+}
+EXPORT_SYMBOL(dsi_bl_log_init);
 
 /**
  * topology is currently defined by a set of following 3 values:
