@@ -98,10 +98,18 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
+		dsi_bl_log("conn CACHED b=%d lvl=%d unset=%d pwr=%d st=%x hbm=%d %s",
+			   brightness, bl_lvl, c_conn->unset_bl_level,
+			   bd->props.power, bd->props.state, hbm,
+			   current->comm);
 		return 0;
 	}
 
 	if (c_conn->ops.set_backlight) {
+		dsi_bl_log("conn SEND b=%d lvl=%d unset=%d pwr=%d st=%x hbm=%d %s",
+			   brightness, bl_lvl, c_conn->unset_bl_level,
+			   bd->props.power, bd->props.state, hbm,
+			   current->comm);
 		/* skip notifying user space if bl is 0 */
 		if (brightness != 0) {
 			event.type = DRM_EVENT_SYS_BACKLIGHT;

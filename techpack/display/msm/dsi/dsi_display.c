@@ -211,6 +211,7 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 
 	mutex_lock(&panel->panel_lock);
 	if (!dsi_panel_initialized(panel)) {
+		dsi_bl_log("dispbl SKIP panel not init, req=%u hbm=%u", bl_lvl, hbm);
 		rc = -EINVAL;
 		goto error;
 	}
@@ -250,6 +251,10 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		       dsi_display->name, rc);
 		goto error;
 	}
+
+	dsi_bl_log("dispbl in=%u scaled=%u scale=%u/%u sv=%u/%u hbm=%u",
+		   bl_lvl, (u32)bl_temp, bl_scale, MAX_BL_SCALE_LEVEL,
+		   bl_scale_sv, MAX_SV_BL_SCALE_LEVEL, hbm);
 
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp, hbm);
 	if (rc)

@@ -10,12 +10,50 @@
 #include <linux/pwm.h>
 #include <linux/ktime.h>
 #include <linux/sched.h>
+#include <linux/fs.h>
+#include <linux/file.h>
+#include <linux/version.h>
 #include <video/mipi_display.h>
 
 #include "dsi_panel.h"
 #include "dsi_ctrl_hw.h"
 #include "dsi_parser.h"
 #include "sde_dbg.h"
+
+/*
+ * Bring-up trace for a device whose adbd cannot read dmesg, kmsg or debugfs:
+ * the kernel appends to a file the shell can pull instead. Only a few hundred
+ * lines are kept so a stuck loop cannot fill the partition.
+ */
+void dsi_bl_log(const char *fmt, ...)
+{
+	static atomic_t seq = ATOMIC_INIT(0);
+	struct file *f;
+	char buf[224];
+	va_list args;
+	int len;
+
+	if (atomic_inc_return(&seq) > 3000)
+		return;
+
+	va_start(args, fmt);
+	len = vsnprintf(buf, sizeof(buf) - 2, fmt, args);
+	va_end(args);
+
+	if (len <= 0)
+		return;
+	if (len > sizeof(buf) - 2)
+		len = sizeof(buf) - 2;
+	buf[len++] = '\n';
+
+	f = filp_open("/data/local/tmp/bl.log",
+			O_WRONLY | O_CREAT | O_APPEND, 0644);
+	if (IS_ERR(f))
+		return;
+	kernel_write(f, buf, len, &f->f_pos);
+	filp_close(f, NULL);
+}
+EXPORT_SYMBOL(dsi_bl_log);
 
 /**
  * topology is currently defined by a set of following 3 values:
@@ -666,16 +704,6 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 {
 	int rc = 0;
 	struct mipi_dsi_device *dsi;
-	u8 payload[2];
-
-	/*
-	 * The panel is driven by 0x51 alone. 0x53 is the dimming mode and the
-	 * controller restarts its ramp every time that byte is written, which
-	 * is why a brightness ramp stuttered while the slider moved. The
-	 * vendor driver writes 0x53 once from the on command and never again
-	 * from here, so do the same and leave HBM out of this path.
-	 */
-	(void)hbm;
 
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
@@ -703,25 +731,22 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		rc = mipi_dsi_dcs_write(dsi, 0xc2, dcs_payload,
 					sizeof(dcs_payload));
 	} else {
-		payload[0] = bl_lvl & 0xff;
-		payload[1] = bl_lvl >> 8;
-		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
-					payload, sizeof(payload));
+		/*
+		 * Same call the vendor makes: it writes 0x53 first (normal
+		 * mode plus smooth dimming) and then 0x51. Skipping the 0x53
+		 * left the panel on whatever dimming mode the last writer
+		 * picked, so a level change stepped instead of ramping.
+		 */
+		rc = mipi_dsi_dcs_set_display_brightness(dsi, bl_lvl, hbm);
 	}
 
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
-	{
-		static int blc_cnt3;
-
-		if (blc_cnt3 < 400) {
-			blc_cnt3++;
-			pr_info("BLC tx %u cmd=%02x rc=%d\n", bl_lvl,
-				panel->bl_config.bl_dcs_subtype == 0xc2 ?
-				0xc2 : 0x51, (int)rc);
-		}
-	}
+	dsi_bl_log("tx lvl=%u hbm=%u cmd=%02x rc=%d",
+		   bl_lvl, hbm,
+		   panel->bl_config.bl_dcs_subtype == 0xc2 ? 0xc2 : 0x51,
+		   (int)rc);
 
 	return rc;
 }
@@ -803,6 +828,8 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl, u8 hbm)
 		rc = -ENOTSUPP;
 	}
 
+	dsi_bl_log("setbl type=%d lvl=%u hbm=%u rc=%d",
+		   bl->type, bl_lvl, hbm, rc);
 	return rc;
 }
 
@@ -2503,6 +2530,15 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 	}
 
 error:
+	dsi_bl_log("blcfg type=%d max=%u ui_max=%u min=%u dcs_sub=%02x inv=%d upd=%d gpio=%d",
+		   panel->bl_config.type,
+		   panel->bl_config.bl_max_level,
+		   panel->bl_config.brightness_max_level,
+		   panel->bl_config.bl_min_level,
+		   panel->bl_config.bl_dcs_subtype,
+		   panel->bl_config.bl_inverted_dbv,
+		   panel->bl_config.bl_update,
+		   panel->bl_config.en_gpio);
 	return rc;
 }
 
@@ -4537,6 +4573,7 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	else
 		panel->panel_initialized = true;
 
+	dsi_bl_log("panel ON rc=%d init=%d", rc, panel->panel_initialized);
 	DSI_INFO("%s: panel on\n",__func__);
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -4624,7 +4661,8 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	}
 	panel->panel_initialized = false;
 	panel->power_mode = SDE_MODE_DPMS_OFF;
-	
+
+	dsi_bl_log("panel OFF rc=%d", rc);
 	DSI_INFO("panel off\n");
 	mutex_unlock(&panel->panel_lock);
 	return rc;
