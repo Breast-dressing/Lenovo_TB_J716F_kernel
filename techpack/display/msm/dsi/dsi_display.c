@@ -2778,33 +2778,29 @@ static int dsi_display_broadcast_cmd(struct dsi_display *display,
 				     const struct mipi_dsi_msg *msg)
 {
 	int rc = 0;
-	u32 m_flags;
+	u32 flags, m_flags;
 	struct dsi_display_ctrl *ctrl, *m_ctrl;
 	int i;
 
 	m_flags = (DSI_CTRL_CMD_BROADCAST | DSI_CTRL_CMD_BROADCAST_MASTER |
 		   DSI_CTRL_CMD_DEFER_TRIGGER | DSI_CTRL_CMD_FETCH_MEMORY);
+	flags = (DSI_CTRL_CMD_BROADCAST | DSI_CTRL_CMD_DEFER_TRIGGER |
+		 DSI_CTRL_CMD_FETCH_MEMORY);
 
-	if ((msg->flags & MIPI_DSI_MSG_LASTCOMMAND))
+	if ((msg->flags & MIPI_DSI_MSG_LASTCOMMAND)) {
+		flags |= DSI_CTRL_CMD_LAST_COMMAND;
 		m_flags |= DSI_CTRL_CMD_LAST_COMMAND;
+	}
 
 	if (display->queue_cmd_waits ||
-			msg->flags & MIPI_DSI_MSG_ASYNC_OVERRIDE)
+			msg->flags & MIPI_DSI_MSG_ASYNC_OVERRIDE) {
+		flags |= DSI_CTRL_CMD_ASYNC_WAIT;
 		m_flags |= DSI_CTRL_CMD_ASYNC_WAIT;
+	}
 
 	/*
-	 * Dual-DSI panels on this platform take the command stream over the
-	 * hardware broadcast path: the master controller writes the packet
-	 * once with the broadcast bit set in DSI_COMMAND_MODE_DMA_CTRL and the
-	 * DSI block replicates it to every link on the same trigger.
-	 *
-	 * The older BSP path also pushed the packet into the slave controller
-	 * and triggered it separately. That gives the slave link a second,
-	 * independently timed copy of every command (the hardware already sent
-	 * one), so the two halves of the panel latch a new brightness at
-	 * slightly different moments. While the slider moves that shows up as
-	 * flicker, and the last update can end up applied to only one link,
-	 * which leaves the panel at a level the user never asked for.
+	 * 1. Setup commands in FIFO
+	 * 2. Trigger commands
 	 */
 	m_ctrl = &display->ctrl[display->cmd_master_idx];
 	dsi_display_mask_overflow(display, m_flags, true);
@@ -2813,6 +2809,26 @@ static int dsi_display_broadcast_cmd(struct dsi_display *display,
 		DSI_ERR("[%s] cmd transfer failed on master,rc=%d\n",
 		       display->name, rc);
 		goto error;
+	}
+
+	display_for_each_ctrl(i, display) {
+		ctrl = &display->ctrl[i];
+		if (ctrl == m_ctrl)
+			continue;
+
+		rc = dsi_ctrl_cmd_transfer(ctrl->ctrl, msg, &flags);
+		if (rc) {
+			DSI_ERR("[%s] cmd transfer failed, rc=%d\n",
+			       display->name, rc);
+			goto error;
+		}
+
+		rc = dsi_ctrl_cmd_tx_trigger(ctrl->ctrl, flags);
+		if (rc) {
+			DSI_ERR("[%s] cmd trigger failed, rc=%d\n",
+			       display->name, rc);
+			goto error;
+		}
 	}
 
 	rc = dsi_ctrl_cmd_tx_trigger(m_ctrl->ctrl, m_flags);
@@ -2827,10 +2843,10 @@ static int dsi_display_broadcast_cmd(struct dsi_display *display,
 		if (ctrl == m_ctrl)
 			continue;
 
-		rc = dsi_ctrl_clear_slave_dma_status(ctrl->ctrl, m_flags);
+		rc = dsi_ctrl_clear_slave_dma_status(ctrl->ctrl, flags);
 		if (rc) {
 			DSI_ERR("[%s] clear interrupt status failed, rc=%d\n",
-			       display->name, rc);
+				display->name, rc);
 			goto error;
 		}
 	}
