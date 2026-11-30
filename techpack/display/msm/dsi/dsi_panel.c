@@ -43,16 +43,21 @@ static DEFINE_SPINLOCK(dsi_bl_log_lock);
 void dsi_bl_log(const char *fmt, ...)
 {
 	unsigned long flags;
+	char msg[160];
 	char line[DSI_BL_LOG_LINE];
 	va_list args;
 	int len;
 
 	va_start(args, fmt);
-	len = vsnprintf(line, sizeof(line), fmt, args);
+	len = vsnprintf(msg, sizeof(msg), fmt, args);
 	va_end(args);
 
 	if (len <= 0)
 		return;
+
+	/* milliseconds since boot, so the rate and the gaps are visible */
+	snprintf(line, sizeof(line), "%lld %s",
+		 ktime_to_ms(ktime_get()), msg);
 	line[sizeof(line) - 1] = '\0';
 
 	pr_info("BLDBG %s\n", line);
@@ -947,12 +952,20 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 					sizeof(dcs_payload));
 	} else {
 		/*
-		 * Same call the vendor makes: it writes 0x53 first (normal
-		 * mode plus smooth dimming) and then 0x51. Skipping the 0x53
-		 * left the panel on whatever dimming mode the last writer
-		 * picked, so a level change stepped instead of ramping.
+		 * 0x51 alone, the same two bytes the stock kernel sends. Its
+		 * dsi_panel_set_backlight() calls a helper that builds
+		 * { low, high } and writes 0x51 with exactly that payload; it
+		 * never touches 0x53 here. The panel already gets 0x53 0x28
+		 * from the on sequence in the dtbo, and writing it again on
+		 * every step re-arms the panel's dimming engine, which is
+		 * what makes a drag flicker.
 		 */
-		rc = mipi_dsi_dcs_set_display_brightness(dsi, bl_lvl, hbm);
+		u8 payload[2];
+
+		payload[0] = bl_lvl & 0xff;
+		payload[1] = bl_lvl >> 8;
+		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+					payload, sizeof(payload));
 	}
 
 	if (rc < 0)
