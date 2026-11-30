@@ -3321,8 +3321,6 @@ int dsi_ctrl_cmd_tx_trigger(struct dsi_ctrl *dsi_ctrl, u32 flags)
 	struct dsi_ctrl_hw_ops dsi_hw_ops;
 	u32 v_total = 0, fps = 0, cur_line = 0, mem_latency_us = 100;
 	u32 line_time = 0, schedule_line = 0x1, latency_by_line = 0;
-	u32 guard = 20;
-	bool kicked = false;
 	struct dsi_mode_info *timing;
 	unsigned long flag;
 
@@ -3342,17 +3340,14 @@ int dsi_ctrl_cmd_tx_trigger(struct dsi_ctrl *dsi_ctrl, u32 flags)
 
 	timing = &(dsi_ctrl->host_config.video_timing);
 
-	if (timing) {
+	if (timing &&
+		(dsi_ctrl->host_config.panel_mode == DSI_OP_VIDEO_MODE)) {
 		v_total = timing->v_sync_width + timing->v_back_porch +
 			timing->v_front_porch + timing->v_active;
 		fps = timing->refresh_rate;
 		schedule_line = calculate_schedule_line(dsi_ctrl, flags);
-		if (fps && v_total) {
-			line_time = (1000000 / fps) / v_total;
-			if (line_time)
-				latency_by_line =
-					CEIL(mem_latency_us, line_time);
-		}
+		line_time = (1000000 / fps) / v_total;
+		latency_by_line = CEIL(mem_latency_us, line_time);
 	}
 
 	if (!(flags & DSI_CTRL_CMD_BROADCAST_MASTER))
@@ -3367,43 +3362,33 @@ int dsi_ctrl_cmd_tx_trigger(struct dsi_ctrl *dsi_ctrl, u32 flags)
 		reinit_completion(&dsi_ctrl->irq_info.cmd_dma_done);
 
 		/* trigger command */
-		if ((dsi_ctrl->current_state.vid_engine_state ==
-			DSI_CTRL_ENGINE_ON) &&
-			((dsi_ctrl->host_config.panel_mode == DSI_OP_CMD_MODE &&
-				dsi_hw_ops.log_line_count) ||
-			(dsi_ctrl->host_config.panel_mode == DSI_OP_VIDEO_MODE &&
-				dsi_hw_ops.schedule_dma_cmd))) {
+		if ((dsi_ctrl->host_config.panel_mode == DSI_OP_VIDEO_MODE) &&
+			dsi_hw_ops.schedule_dma_cmd &&
+			(dsi_ctrl->current_state.vid_engine_state ==
+			DSI_CTRL_ENGINE_ON)) {
 			/*
-			 * The vendor also gates command mode transfers this way:
-			 * read the MDP line counter and only kick the DMA off once
-			 * the scanout has left the window around the schedule
-			 * line. Otherwise a DCS write lands in the middle of a
-			 * frame and the panel latches it part way through the
-			 * scan, which shows up as a visible jump while the
-			 * brightness slider is dragged.
+			 * This change reads the video line count from
+			 * MDP_INTF_LINE_COUNT register and checks whether
+			 * DMA trigger happens close to the schedule line.
+			 * If it is not close to the schedule line, then DMA
+			 * command transfer is triggered.
 			 */
 			while (1) {
 				local_irq_save(flag);
-				cur_line = dsi_hw_ops.log_line_count ?
-					dsi_hw_ops.log_line_count(&dsi_ctrl->hw,
-						dsi_ctrl->cmd_mode) : 0;
+				cur_line =
+				dsi_hw_ops.log_line_count(&dsi_ctrl->hw,
+					dsi_ctrl->cmd_mode);
 				if (cur_line <
 					(schedule_line - latency_by_line) ||
 					cur_line > (schedule_line + 1)) {
 					dsi_hw_ops.trigger_command_dma(
 						&dsi_ctrl->hw);
 					local_irq_restore(flag);
-					kicked = true;
 					break;
 				}
 				local_irq_restore(flag);
-				if (--guard == 0)
-					break;
 				udelay(1000);
 			}
-			/* never leave the command un-triggered */
-			if (!kicked)
-				dsi_hw_ops.trigger_command_dma(&dsi_ctrl->hw);
 		} else
 			dsi_hw_ops.trigger_command_dma(&dsi_ctrl->hw);
 
