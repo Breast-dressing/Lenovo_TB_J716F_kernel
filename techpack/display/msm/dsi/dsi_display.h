@@ -281,23 +281,11 @@ struct dsi_display {
 	struct workqueue_struct *dma_cmd_workq;
 
 	/*
-	 * Backlight writer. The composer hands us a level once per frame,
-	 * often from two binder threads, and a DCS write holds the panel
-	 * lock for several milliseconds. Sending every single one of those
-	 * updates puts a 0x51 on the wire every 11 ms, which is far faster
-	 * than the panel can latch a new level; the samples that lose that
-	 * race are the ones the eye reads as bouncing between two values.
-	 *
-	 * One writer, a minimum spacing between writes, and a trailing
-	 * write for whatever level the finger stopped on.
+	 * Backlight writer: one lock so two binder threads cannot interleave
+	 * their DCS transfers, plus the level last handed to the panel so a
+	 * repeated request does not cost another 0x51.
 	 */
-	struct workqueue_struct *bl_workq;
-	struct delayed_work bl_work;
 	struct mutex bl_lock;
-	u32 bl_pending_level;
-	u8 bl_pending_hbm;
-	bool bl_pending;
-	unsigned long bl_last_jiffies;
 	u32 bl_last_level;
 	u8 bl_last_hbm;
 	bool bl_have_last;

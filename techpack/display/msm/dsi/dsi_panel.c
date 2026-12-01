@@ -936,9 +936,6 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 
 	dsi = &panel->mipi_device;
 
-	if (panel->bl_config.bl_inverted_dbv)
-		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
-
 	if (panel->bl_config.bl_dcs_subtype == 0xc2) {
 		/*
 		 * This panel family takes the level four times packed as
@@ -958,15 +955,30 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		u8 payload[2];
 
 		/*
-		 * 0x51 alone, the same two bytes the stock kernel sends.
+		 * DBV is a 16 bit value on the wire and this DDIC takes it most
+		 * significant byte first, exactly like the on sequence moves
+		 * the panel to its maximum level (0x51 0x07 0xff). The DCS
+		 * payload below is assembled low byte first, so the value has
+		 * to be swapped unless the panel is explicitly flagged as
+		 * taking DBV little endian.
 		 *
-		 * 0x53 is left exactly as the on sequence sets it (0x28). An
-		 * earlier version cleared its bit 3 here to kill the panel's
-		 * dimming ramp; that did stop the ramp but changed how the
-		 * panel maps DBV to light (low steps collapsed together), so
-		 * the register is not a pure "smooth" flag on this DDIC and
-		 * must not be touched.
+		 * Note the swap happens before the payload is filled, so the
+		 * byte that ends up on the wire first is the high byte. Doing
+		 * this the other way round does not fail loudly: for every
+		 * level whose high byte is not zero the DDIC latches a
+		 * completely different number, which is why dragging the
+		 * slider used to snap between a handful of levels and repeat
+		 * the same brightness on neighbouring steps.
+		 *
+		 * 0x53 is deliberately left exactly as the on sequence sets
+		 * it (0x28): clearing its bit 3 stops the panel's dimming ramp
+		 * but also changes how this DDIC maps DBV to light, so the
+		 * register is not a plain "smooth dimming" flag here.
 		 */
+		if (!panel->bl_config.bl_inverted_dbv)
+			bl_lvl = (((bl_lvl & 0xff) << 8) |
+				  ((bl_lvl >> 8) & 0xff));
+
 		payload[0] = bl_lvl & 0xff;
 		payload[1] = bl_lvl >> 8;
 		rc = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,

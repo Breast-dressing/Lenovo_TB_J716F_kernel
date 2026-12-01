@@ -87,7 +87,10 @@ obj-y			+= tilcdc/
 obj-$(CONFIG_DRM_QXL) += qxl/
 obj-$(CONFIG_DRM_BOCHS) += bochs/
 obj-$(CONFIG_DRM_VIRTIO_GPU) += virtio/
-obj-$(CONFIG_DRM_MSM) += msm/
+# J716F: the display driver for this platform is the downstream one under
+# techpack/display (sde + dsi). Building the upstream drivers/gpu/drm/msm
+# tree as well would register a second DRM/KMS driver and duplicate symbols.
+# obj-$(CONFIG_DRM_MSM) += msm/
 obj-$(CONFIG_DRM_TEGRA) += tegra/
 obj-$(CONFIG_DRM_STM) += stm/
 obj-$(CONFIG_DRM_STI) += sti/
