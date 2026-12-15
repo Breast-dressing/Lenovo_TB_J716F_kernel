@@ -20,7 +20,6 @@
 #include <linux/extcon-provider.h>
 #include <linux/usb/typec.h>
 #include <linux/usb/usbpd.h>
-#include <linux/get_otg_id.h>
 
 #include "usbpd.h"
 
@@ -558,9 +557,6 @@ static inline void start_usb_host(struct usbpd *pd, bool ss)
 	enum plug_orientation cc = usbpd_get_plug_orientation(pd);
 	union extcon_property_value val;
 	int ret = 0;
-
-	if (0 != otg_state)
-		return;
 
 	val.intval = (cc == ORIENTATION_CC2);
 	extcon_set_property(pd->extcon, EXTCON_USB_HOST,

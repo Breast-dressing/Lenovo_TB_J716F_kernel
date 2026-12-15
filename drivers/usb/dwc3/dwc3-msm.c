@@ -3392,7 +3392,6 @@ static int dwc3_msm_vbus_notifier(struct notifier_block *nb,
 		dev_dbg(mdwc->dev, "Connected to CDP, pull DP up\n");
 		usb_phy_drive_dp_pulse(mdwc->hs_phy, DP_PULSE_WIDTH_MSEC);
 	}
-    mdwc->id_state = DWC3_ID_FLOAT;
 
 	if (dwc3_is_otg_or_drd(dwc) && !mdwc->in_restart)
 		queue_work(mdwc->dwc3_wq, &mdwc->resume_work);
