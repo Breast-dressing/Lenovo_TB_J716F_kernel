@@ -1,0 +1,33 @@
+name: J716F audio
+on:
+  push:
+    branches: [fix/j716f-audio]
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      rev: ${{ steps.src.outputs.rev }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: src
+        run: |
+          bash ci/j716f-audio.sh
+          echo "rev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  build:
+    needs: import
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.import.outputs.rev }}
+          persist-credentials: false
+      - run: bash ci/build-audio.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j716f-audio
+          path: dist/
+          if-no-files-found: error
