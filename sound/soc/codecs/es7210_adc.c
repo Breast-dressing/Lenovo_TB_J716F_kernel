@@ -4,10 +4,25 @@
  * Original author: yangxiaohua(yangxiaohua@everest-semi.com)
  * Power, capture and restore sequences from J716F 4.19.157-perf+.
  */
-#include <linux/delay.h>
-#include <linux/i2c.h>
+/* Keep the ASoC type definitions visible to genksyms for vendor PM users. */
 #include <linux/module.h>
+#include <linux/kernel.h>
+#include <linux/init.h>
+#include <linux/delay.h>
+#include <linux/pm.h>
+#include <linux/i2c.h>
+#include <linux/slab.h>
+#include <linux/stddef.h>
+#include <sound/core.h>
+#include <sound/pcm.h>
+#include <sound/pcm_params.h>
+#include <sound/tlv.h>
+#include <sound/soc.h>
+#include <sound/initval.h>
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
 #include <linux/mutex.h>
+#include <linux/types.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
