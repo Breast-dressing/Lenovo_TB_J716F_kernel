@@ -38,7 +38,9 @@ struct es7210_snd_private {
 };
 struct es7210_snd_private *es7210_private;
 
+#if IS_REACHABLE(CONFIG_SND_SOC_AS33970)
 extern int as33970_probe_status(void);
+#endif
 extern int register_hardware_info(const char *name, const char *model);
 
 static int es7210_i2c_write(struct i2c_client *client, u8 addr, u8 value)
@@ -219,10 +221,12 @@ static int es7210_i2c_probe(struct i2c_client *i2c_client,
 {
 	int ret;
 
+#if IS_REACHABLE(CONFIG_SND_SOC_AS33970)
 	if (as33970_probe_status() == 0) {
 		pr_info("%s: es7210 depend on AS33970 probe, defer...\n", __func__);
 		return -EPROBE_DEFER;
 	}
+#endif
 
 	es7210_private = devm_kzalloc(&i2c_client->dev, sizeof(struct es7210_snd_private),
 			      GFP_KERNEL);
