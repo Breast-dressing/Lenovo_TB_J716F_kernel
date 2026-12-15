@@ -5,27 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
-  import:
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    outputs:
-      rev: ${{ steps.src.outputs.rev }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: src
-        run: |
-          bash ci/j716f-audio.sh
-          echo "rev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   build:
-    needs: import
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.import.outputs.rev }}
           persist-credentials: false
       - run: bash ci/build-audio.sh
+      - name: Verify ES7210 machine driver interface
+        run: |
+          grep -F __ksymtab_es7210_adc_ctl dist/System.map
+          grep -F __ksymtab_es7210_suspend dist/System.map
+          grep -F __ksymtab_es7210_resume dist/System.map
       - uses: actions/upload-artifact@v4
         with:
           name: j716f-audio
