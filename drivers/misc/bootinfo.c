@@ -40,6 +40,8 @@ static LIST_HEAD(hardware_list);
 static DEFINE_MUTEX(hardware_list_mutex);
 
 static struct boot_info bootinfo;
+struct kobject *hwinfo_kobj;
+EXPORT_SYMBOL(hwinfo_kobj);
 
 const char *sku_info[] = {
 	[HW_SKU_ROW_LTE] = "lte_row",
@@ -261,6 +263,18 @@ int unregister_hardware_info(const char *name)
 }
 EXPORT_SYMBOL_GPL(unregister_hardware_info);
 
+/* Compatibility with vendor drivers that register a hardware property by ID. */
+int hardwareinfo_set_prop(int cmd, const char *name)
+{
+	char key[32];
+
+	if (!name)
+		name = "";
+	snprintf(key, sizeof(key), "hwprop%d", cmd);
+	return register_hardware_info(key, name);
+}
+EXPORT_SYMBOL(hardwareinfo_set_prop);
+
 static void wakeup_source_print_work(struct work_struct *work)
 {
 	pm_print_active_wakeup_sources();
@@ -270,12 +284,11 @@ static void wakeup_source_print_work(struct work_struct *work)
 int bootinfo_init(void)
 {
 	int ret = 0;
- 	struct kobject *bootinfo_kobj = NULL;
-	bootinfo_kobj = kobject_create_and_add(SYS_BOOT_INFO, NULL);
-	if (!bootinfo_kobj)
+	hwinfo_kobj = kobject_create_and_add(SYS_BOOT_INFO, NULL);
+	if (!hwinfo_kobj)
 		return -ENOMEM;
 	INIT_DELAYED_WORK(&bootinfo.ws_dbg_wk, wakeup_source_print_work);
-	ret = sysfs_create_group(bootinfo_kobj, &boot_attr_group);
+	ret = sysfs_create_group(hwinfo_kobj, &boot_attr_group);
 	pr_info("%s(): ret is %d\n", __func__, ret);
 	return ret;
 }
