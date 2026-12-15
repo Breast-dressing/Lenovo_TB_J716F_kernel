@@ -1,0 +1,26 @@
+name: J716F usb keyboard
+on:
+  push:
+    branches: [fix/j716f-usb-keyboard]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ci/build-audio.sh
+      - name: Verify USB/pogo and P11 Pro keyboard fixes
+        run: |
+          grep -F __ksymtab_boost_en dist/System.map
+          grep -F pogo_irq_handler dist/System.map
+          grep -F is_pogo_on dist/System.map
+          grep -aFq 'Lenovo Keyboard Pack for Tab P11 Pro' dist/Image
+          grep -aFq 'MCU failed to get pinctrl, please check dts' dist/Image
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j716f-usb-keyboard
+          path: dist/
+          if-no-files-found: error

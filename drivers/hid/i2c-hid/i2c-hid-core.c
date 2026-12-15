@@ -45,6 +45,7 @@
 #include <linux/bootinfo.h>
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
+#include <linux/pinctrl/consumer.h>
 
 #include "../hid-ids.h"
 #include "i2c-hid.h"
@@ -89,9 +90,17 @@ extern bool lenovo_i2c_kb_registed;
 extern unsigned int pm_wakeup_irq;
 static bool lenovo_i2c_kb_probe_done = false;
 #define VID_KB_LENOVO 0x17ef
-#define PID_KB_LENOVO 0x6127
+#define PID_KB_LENOVO 0x610b
+#define PID_KB_LENOVO_P12 0x6127
 #define VID_KB_LENOVO_TP 0x04f3
 #define PID_KB_LENOVO_TP 0x31f3
+
+static bool is_lenovo_keyboard(struct hid_device *hid)
+{
+	return hid->vendor == VID_KB_LENOVO &&
+		(hid->product == PID_KB_LENOVO ||
+		 hid->product == PID_KB_LENOVO_P12);
+}
 
 struct i2c_hid_desc {
 	__le16 wHIDDescLength;
@@ -211,6 +220,8 @@ static const struct i2c_hid_quirks {
 	{ USB_VENDOR_ID_ITE, I2C_DEVICE_ID_ITE_LENOVO_LEGION_Y720,
 		I2C_HID_QUIRK_BAD_INPUT_SIZE },
 	{ VID_KB_LENOVO, PID_KB_LENOVO,
+		 I2C_HID_QUIRK_SET_PWR_ON_SHUTDOWN | I2C_HID_QUIRK_NO_RUNTIME_PM | I2C_HID_QUIRK_SET_PWR_WAKEUP_DEV | I2C_HID_QUIRK_WAKE_UP_SYS},
+	{ VID_KB_LENOVO, PID_KB_LENOVO_P12,
 		 I2C_HID_QUIRK_SET_PWR_ON_SHUTDOWN | I2C_HID_QUIRK_NO_RUNTIME_PM | I2C_HID_QUIRK_SET_PWR_WAKEUP_DEV | I2C_HID_QUIRK_WAKE_UP_SYS},
 	{ VID_KB_LENOVO_TP, PID_KB_LENOVO_TP,
 		 I2C_HID_QUIRK_NO_RUNTIME_PM | I2C_HID_QUIRK_WAKE_UP_SYS | I2C_HID_QUIRK_SHOULD_SKIP_SET_PWR},
@@ -571,7 +582,7 @@ static void i2c_hid_get_input(struct i2c_hid *ihid)
 
 	i2c_hid_dbg(ihid, "input: %*ph\n", ret_size, ihid->inbuf);
 
-	if(ihid->inbuf[2] == 0x06 && ihid->hid->vendor == VID_KB_LENOVO && ihid->hid->product == PID_KB_LENOVO)
+	if (ihid->inbuf[2] == 0x06 && is_lenovo_keyboard(ihid->hid))
 	{
 		int i = 0, max_try = 50;
 		int gpio_val;
@@ -1232,6 +1243,33 @@ static ssize_t hid_show_status(struct device *dev,
 static DEVICE_ATTR(version, 0444, hid_show_version, NULL);
 static DEVICE_ATTR(kb_status, 0444, hid_show_status, NULL);
 
+static void i2c_hid_select_mcu_pinctrl(struct i2c_client *client)
+{
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *mcu_pin;
+
+	if (!client->dev.of_node ||
+	    of_property_match_string(client->dev.of_node, "pinctrl-names",
+				     "mcu_pin") < 0)
+		return;
+
+	pinctrl = devm_pinctrl_get(&client->dev);
+	if (IS_ERR(pinctrl)) {
+		dev_err(&client->dev,
+			"MCU failed to get pinctrl, please check dts\n");
+		return;
+	}
+
+	mcu_pin = pinctrl_lookup_state(pinctrl, "mcu_pin");
+	if (IS_ERR(mcu_pin)) {
+		dev_err(&client->dev, "MCU pinctrl failed to look up state\n");
+		return;
+	}
+
+	if (pinctrl_select_state(pinctrl, mcu_pin))
+		dev_err(&client->dev, "MCU pinctrl fail to select state\n");
+}
+
 static int i2c_hid_probe(struct i2c_client *client,
 			 const struct i2c_device_id *dev_id)
 {
@@ -1274,6 +1312,7 @@ static int i2c_hid_probe(struct i2c_client *client,
 
 	/* Parse platform agnostic common properties from ACPI / device tree */
 	i2c_hid_fwnode_probe(client, &ihid->pdata);
+	i2c_hid_select_mcu_pinctrl(client);
 
 	ihid->pdata.supplies[0].supply = "vdd";
 	ihid->pdata.supplies[1].supply = "vddl";
@@ -1351,8 +1390,19 @@ static int i2c_hid_probe(struct i2c_client *client,
 	snprintf(hid->name, sizeof(hid->name), "%s %04hX:%04hX",
 		 client->name, hid->vendor, hid->product);
 
-	if (hid->vendor == VID_KB_LENOVO && hid->product == PID_KB_LENOVO) {
-		snprintf(hid->name, sizeof(hid->name), "Lenovo Keyboard Pack for Tab P12 Pro");
+	if (is_lenovo_keyboard(hid)) {
+		if (hid->product == PID_KB_LENOVO)
+			strlcpy(hid->name,
+				"Lenovo Keyboard Pack for Tab P11 Pro",
+				sizeof(hid->name));
+		else
+			strlcpy(hid->name,
+				"Lenovo Keyboard Pack for Tab P12 Pro",
+				sizeof(hid->name));
+	} else if (hid->vendor == VID_KB_LENOVO_TP &&
+		   hid->product == PID_KB_LENOVO_TP) {
+		strlcpy(hid->name, "Lenovo TouchPad for Tab P11 Pro",
+			sizeof(hid->name));
 	}
 	strlcpy(hid->phys, dev_name(&client->dev), sizeof(hid->phys));
 
@@ -1369,8 +1419,7 @@ static int i2c_hid_probe(struct i2c_client *client,
 		pm_runtime_put(&client->dev);
 
 	/* Set the keyboard to disconnect by default and register wakeup device*/
-	if (/*lenovo_i2c_kb_registed && kb_connect == 0
-		&& */hid->vendor == VID_KB_LENOVO && hid->product == PID_KB_LENOVO) {
+	if (is_lenovo_keyboard(hid)) {
 
 		ret = device_create_file(&hid->dev, &dev_attr_version);
 		if (ret)
@@ -1381,6 +1430,7 @@ static int i2c_hid_probe(struct i2c_client *client,
 
 		if (lenovo_i2c_kb_registed) {
 			hidinput_disconnect(hid);
+			hid_info(hid, "hid kbconnect disconnect due to not connect.\n");
 		}
 		lenovo_i2c_kb_probe_done = true;
 	}

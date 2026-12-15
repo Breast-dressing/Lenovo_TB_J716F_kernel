@@ -1821,7 +1821,9 @@ int hidinput_connect(struct hid_device *hid, unsigned int force)
 			goto out_unwind;
 		hidinput->registered = true;
 		/* Lenovo 1-wire keyboard */
-		if((hid->vendor == 0x17EF) && (hid->product == 0x6127) && (hid->bus == BUS_I2C)) {
+		if ((hid->vendor == 0x17EF) &&
+		    (hid->product == 0x610B || hid->product == 0x6127) &&
+		    (hid->bus == BUS_I2C)) {
 			lenovo_i2c_kb_registed = true;
 		}
 	}
@@ -1855,7 +1857,9 @@ void hidinput_disconnect(struct hid_device *hid)
 		list_del(&hidinput->list);
 		if (hidinput->registered) {
 			/* Lenovo 1-wire keyboard */
-			if((hid->vendor == 0x17EF) && (hid->product == 0x6127) && (hid->bus == BUS_I2C)) {
+			if ((hid->vendor == 0x17EF) &&
+			    (hid->product == 0x610B || hid->product == 0x6127) &&
+			    (hid->bus == BUS_I2C)) {
 				lenovo_i2c_kb_registed = false;
 			}
 			input_unregister_device(hidinput->input);

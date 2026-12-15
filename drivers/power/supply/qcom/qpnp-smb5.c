@@ -24,6 +24,12 @@
 #include "smb5-lib.h"
 #include "schgm-flash.h"
 #include <linux/of_gpio.h>
+#include <linux/gpio.h>
+
+int boost_en;
+EXPORT_SYMBOL(boost_en);
+int typec_det;
+int pogo_det;
 
 static struct smb_params smb5_pmi632_params = {
 	.fcc			= {
@@ -617,14 +623,22 @@ static int smb5_parse_dt_misc(struct smb5 *chip, struct device_node *node)
 	if (chg->chg_param.qc4_max_icl_ua <= 0)
 		chg->chg_param.qc4_max_icl_ua = MICRO_4PA;
 
-	chg->gpio_boost_en = of_get_named_gpio(node, "qcom,gpio_boost_en", 0);
-		pr_err( "gpio_boost_en :%d\n", chg->gpio_boost_en);
+	boost_en = of_get_named_gpio(node, "qcom,boost_en", 0);
+	if (boost_en < 0)
+		boost_en = of_get_named_gpio(node, "qcom,gpio_boost_en", 0);
+	if (boost_en < 0)
+		pr_err("no gpio boost_en\n");
+	typec_det = of_get_named_gpio(node, "qcom,typec_det-gpio", 0);
+	if (typec_det < 0)
+		pr_err("no gpio typec_det\n");
+	pogo_det = of_get_named_gpio(node, "qcom,pogo_det-gpio", 0);
+	if (pogo_det < 0)
+		pr_err("no gpio pogo_det\n");
+	chg->gpio_boost_en = boost_en;
+	pr_err("boost_en :%d\n", boost_en);
 	chg->gpio_cradle = of_get_named_gpio(node, "qcom,gpio_cradle", 0);
-		pr_err("gpio_cradle :%d\n", chg->gpio_cradle);
 	chg->pogo_5v = of_property_read_bool(node, "lenovo,pogo-5v");
-		pr_err( "pogo_5v :%d\n", chg->pogo_5v);
 	chg->lenovo_jeita = of_property_read_bool(node, "lenovo,jeita_enable");
-		pr_err( "lenovo_jeita :%d\n", chg->lenovo_jeita);
 
 	return 0;
 }
@@ -3491,6 +3505,39 @@ static int smb5_request_interrupts(struct smb5 *chip)
 
 	vote(chg->limited_irq_disable_votable, CHARGER_TYPE_VOTER, true, 0);
 	vote(chg->hdc_irq_disable_votable, CHARGER_TYPE_VOTER, true, 0);
+
+	if (pogo_det >= 0) {
+		chg->irq_pogo = gpio_to_irq(pogo_det);
+		if (chg->irq_pogo < 0) {
+			pr_err("Failed to get irq_pogo: %d\n", chg->irq_pogo);
+			return chg->irq_pogo;
+		}
+		rc = devm_request_threaded_irq(chg->dev, chg->irq_pogo, NULL,
+				pogo_irq_handler,
+				IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING |
+				IRQF_ONESHOT, "pogo_irq", chg);
+		if (rc < 0) {
+			pr_err("Failed to request irq_pogo %d\n", rc);
+			return rc;
+		}
+	}
+
+	if (typec_det >= 0) {
+		chg->irq_typec = gpio_to_irq(typec_det);
+		if (chg->irq_typec < 0) {
+			pr_err("Failed to request irq_typec: %d\n",
+					chg->irq_typec);
+			return chg->irq_typec;
+		}
+		rc = devm_request_threaded_irq(chg->dev, chg->irq_typec, NULL,
+				pogo_irq_handler,
+				IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING |
+				IRQF_ONESHOT, "typec_irq", chg);
+		if (rc < 0) {
+			pr_err("Failed to request irq_typec: %d\n", rc);
+			return rc;
+		}
+	}
 
 	return rc;
 }

@@ -403,6 +403,8 @@ struct smb_charger {
 	int			weak_chg_icl_ua;
 	u32			sdam_base;
 	bool			pd_not_supported;
+	int			irq_pogo;
+	int			irq_typec;
 
 	/* locks */
 	struct mutex		smb_lock;
@@ -694,6 +696,8 @@ irqreturn_t batt_temp_changed_irq_handler(int irq, void *data);
 irqreturn_t batt_psy_changed_irq_handler(int irq, void *data);
 irqreturn_t usbin_uv_irq_handler(int irq, void *data);
 irqreturn_t usb_plugin_irq_handler(int irq, void *data);
+irqreturn_t pogo_irq_handler(int irq, void *data);
+bool is_pogo_on(void);
 irqreturn_t usb_source_change_irq_handler(int irq, void *data);
 irqreturn_t icl_change_irq_handler(int irq, void *data);
 irqreturn_t typec_state_change_irq_handler(int irq, void *data);

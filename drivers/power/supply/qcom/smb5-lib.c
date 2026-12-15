@@ -25,6 +25,10 @@
 #include "lenovo-jeita.h"
 
 extern int boost_en;
+extern int typec_det;
+extern int pogo_det;
+
+#define POGO_CURRENT_UA		2000000
 
 #define smblib_err(chg, fmt, ...)		\
 	pr_err("%s: %s: " fmt, chg->name,	\
@@ -52,6 +56,17 @@ bool usb_in;
 int usb_status = 0;
 u8 typec_stat = 0;
 bool typec_attached = false;
+
+bool is_pogo_on(void)
+{
+	if (pogo_det < 0 || typec_det < 0 || boost_en < 0)
+		return false;
+	if (gpio_get_value(pogo_det))
+		return false;
+	if (gpio_get_value(typec_det))
+		return true;
+	return gpio_get_value(boost_en) ? true : false;
+}
 
 int smblib_read_usb_status(void)
 {
@@ -1915,11 +1930,17 @@ int smblib_vconn_regulator_is_enabled(struct regulator_dev *rdev)
 int smblib_vbus_regulator_enable(struct regulator_dev *rdev)
 {
 	struct smb_charger *chg = rdev_get_drvdata(rdev);
+	int gpio = (boost_en >= 0) ? boost_en : chg->gpio_boost_en;
 	int rc;
 
 	smblib_dbg(chg, PR_OTG, "enabling OTG\n");
 
-	rc = gpio_direction_output(chg->gpio_boost_en, 1);
+	if (gpio < 0) {
+		smblib_err(chg, "Couldn't enable OTG, no boost_en gpio\n");
+		return -EINVAL;
+	}
+
+	rc = gpio_direction_output(gpio, 1);
 	//rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG, OTG_EN_BIT, OTG_EN_BIT);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't enable OTG rc=%d\n", rc);
@@ -1932,11 +1953,17 @@ int smblib_vbus_regulator_enable(struct regulator_dev *rdev)
 int smblib_vbus_regulator_disable(struct regulator_dev *rdev)
 {
 	struct smb_charger *chg = rdev_get_drvdata(rdev);
+	int gpio = (boost_en >= 0) ? boost_en : chg->gpio_boost_en;
 	int rc;
 
 	smblib_dbg(chg, PR_OTG, "disabling OTG\n");
 
-	rc = gpio_direction_output(chg->gpio_boost_en, 0);
+	if (gpio < 0) {
+		smblib_err(chg, "Couldn't disable OTG, no boost_en gpio\n");
+		return -EINVAL;
+	}
+
+	rc = gpio_direction_output(gpio, 0);
 	//rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG, OTG_EN_BIT, 0);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't disable OTG regulator rc=%d\n", rc);
@@ -1949,16 +1976,12 @@ int smblib_vbus_regulator_disable(struct regulator_dev *rdev)
 int smblib_vbus_regulator_is_enabled(struct regulator_dev *rdev)
 {
 	struct smb_charger *chg = rdev_get_drvdata(rdev);
-	int rc = 0;
-	u8 cmd;
+	int gpio = (boost_en >= 0) ? boost_en : chg->gpio_boost_en;
 
-	rc = smblib_read(chg, DCDC_CMD_OTG_REG, &cmd);
-	if (rc < 0) {
-		smblib_err(chg, "Couldn't read CMD_OTG rc=%d", rc);
-		return rc;
-	}
+	if (gpio < 0)
+		return 0;
 
-	return (cmd & OTG_EN_BIT) ? 1 : 0;
+	return gpio_get_value(gpio) ? 1 : 0;
 }
 
 /********************
@@ -5667,6 +5690,18 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 						chg->chg_freq.freq_removal);
 
 	usb_in = vbus_rising;
+	if (vbus_rising && is_pogo_on()) {
+		chg->real_charger_type = POWER_SUPPLY_TYPE_POGO;
+		vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, true,
+				POGO_CURRENT_UA);
+		vote(chg->usb_icl_votable, PD_VOTER, false, 0);
+		vote(chg->usb_icl_votable, USB_PSY_VOTER, false, 0);
+		vote(chg->usb_icl_votable, DCP_VOTER, false, 0);
+		vote(chg->usb_icl_votable, SW_QC3_VOTER, false, 0);
+		vote(chg->usb_icl_votable, CTM_VOTER, false, 0);
+		vote(chg->usb_icl_votable, HVDCP2_ICL_VOTER, false, 0);
+		return;
+	}
 	if (vbus_rising) {
 		smblib_err(chg, "usb plugin \n");
 		cancel_delayed_work_sync(&chg->pr_swap_detach_work);
@@ -5779,6 +5814,25 @@ irqreturn_t usb_plugin_irq_handler(int irq, void *data)
 		smblib_usb_plugin_hard_reset_locked(chg);
 	else
 		smblib_usb_plugin_locked(chg);
+
+	return IRQ_HANDLED;
+}
+
+irqreturn_t pogo_irq_handler(int irq, void *data)
+{
+	struct smb_charger *chg = data;
+
+	if (is_pogo_on()) {
+		smblib_err(chg, "pogo_irq_handler: pogo on\n");
+		vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, true,
+				POGO_CURRENT_UA);
+		vote(chg->usb_icl_votable, PD_VOTER, false, 0);
+		vote(chg->usb_icl_votable, USB_PSY_VOTER, false, 0);
+		vote(chg->usb_icl_votable, DCP_VOTER, false, 0);
+		vote(chg->usb_icl_votable, SW_QC3_VOTER, false, 0);
+		vote(chg->usb_icl_votable, CTM_VOTER, false, 0);
+		vote(chg->usb_icl_votable, HVDCP2_ICL_VOTER, false, 0);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -7621,7 +7675,7 @@ static void smblib_pl_enable_work(struct work_struct *work)
 static void smblib_usb_plugin_work(struct work_struct *work)
 {
 	struct smb_charger *chg = container_of(work, struct smb_charger,
-							pl_enable_work.work);
+							usb_plugin_work.work);
 
 	smblib_err(chg,"enter usb_plugin_work\n");
 	if (usb_in) {
