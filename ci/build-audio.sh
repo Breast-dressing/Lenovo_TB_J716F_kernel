@@ -12,7 +12,7 @@ make O=out vendor/j716f_defconfig 2>&1 | tee build.log
 test "$(grep -c '^CONFIG_SND_SOC_DBMDX.*=y' out/.config)" = 8
 grep -Fx CONFIG_SND_SOC_ES7210=y out/.config
 if grep -q '^CONFIG_SND_SOC_AS33970=' out/.config; then exit 1; fi
-make O=out -j$(nproc) Image 2>&1 | tee -a build.log
+make O=out -j$(nproc) -k Image 2>&1 | tee -a build.log
 mkdir dist
 cp out/arch/arm64/boot/Image out/System.map dist/
 cp out/.config dist/kernel.config
