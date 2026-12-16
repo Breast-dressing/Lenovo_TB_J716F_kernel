@@ -4,9 +4,11 @@ sudo apt-get update -qq
 sudo apt-get install -y bc flex bison libssl-dev libelf-dev libtinfo5 libncurses5
 tc=$RUNNER_TEMP/gcc
 git init -q "$tc"
-git -C "$tc" fetch -q --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git 5e030eafe024784a73cdf47e6936ac0dbfc763dc
+git -C "$tc" fetch -q --depth=1 https://github.com/adithya2306/prebuilts_gcc_linux-x86_aarch64_aarch64-linaro-7.git d3a48c60798ff4bcb3c8c13db9b282c25979141f
 git -C "$tc" checkout -q FETCH_HEAD
-export PATH="$tc/bin:$PATH" ARCH=arm64 CROSS_COMPILE=aarch64-linux-android-
+export PATH="$tc/bin:$PATH" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+aarch64-linux-gnu-gcc --version | head -1
+echo "linker: $(aarch64-linux-gnu-ld --version | head -1)"
 trap 'grep -Ei "error:|undefined reference|not found|No rule|Error [1-9]" build.log | head -25 | while read -r line; do echo "::error::$line"; done' ERR
 make O=out vendor/j716f_defconfig 2>&1 | tee build.log
 test "$(grep -c '^CONFIG_SND_SOC_DBMDX.*=y' out/.config)" = 8

@@ -19,9 +19,9 @@ jobs:
           grep -F is_pogo_on dist/System.map
           grep -aFq 'Lenovo Keyboard Pack for Tab P11 Pro' dist/Image
           grep -aFq 'MCU failed to get pinctrl, please check dts' dist/Image
-          grep -aFq 'Linux version 4.19.200-perf+ ' dist/Image
+          grep -aFq 'Linux version 4.19.220-perf+ ' dist/Image
       - uses: actions/upload-artifact@v4
         with:
-          name: j716f-4.19.200-staged
+          name: j716f-4.19.220-staged
           path: dist/
           if-no-files-found: error
