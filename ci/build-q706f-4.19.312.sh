@@ -68,6 +68,10 @@ make O=out vendor/kona-perf_defconfig 2>&1 | tee build.log
 scripts/config --file out/.config --disable MODULE_SIG
 scripts/config --file out/.config --disable MODULE_SIG_FORCE
 scripts/config --file out/.config --disable MODULE_SIG_ALL
+# Q706F lineage-21 turns on upstream CONFIG_CC_WERROR. GCC 7.5 emits many
+# format/indentation warnings on the vendor code that Clang does not treat as
+# errors; the previous J716F 4.19.325 config also left CC_WERROR unset.
+scripts/config --file out/.config --disable CC_WERROR
 make O=out olddefconfig 2>&1 | tee -a build.log
 
 grep -Fx CONFIG_ARCH_KONA=y out/.config
@@ -77,6 +81,7 @@ grep -E '^CONFIG_TOUCHSCREEN_GOODIX' out/.config
 ! grep -q '^CONFIG_TOUCHSCREEN_GOODIX_BRL=' out/.config
 ! grep -q '^CONFIG_NFC_NXP_CTN730=' out/.config
 ! grep -q '^CONFIG_MODULE_SIG_FORCE=' out/.config
+! grep -q '^CONFIG_CC_WERROR=' out/.config
 
 echo "==> build Image"
 make O=out -j"$(nproc)" -k Image 2>&1 | tee -a build.log
