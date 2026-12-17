@@ -57,6 +57,17 @@ old_copy = 'missing = copy_from_user(dbg_buff, ubuf, count);'
 if old_copy in s:
     ipa.write_text(s.replace(old_copy, 'missing = __copy_from_user(dbg_buff, ubuf, count);'))
     print('ipa_hw_stats copy_from_user compatibility fix applied')
+
+# GCC 7.5 warns that the legacy wm_adsp snprintf return value is not stored,
+# although the following logic relies on the name length. The previous
+# J716F 4.19.325 module build used the same fix for this legacy branch.
+wm = root / 'techpack/audio/asoc/codecs/cs35l41/wm_adsp.c'
+s = wm.read_text()
+old_wm = '\tcase 1:\n\t\tsnprintf(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "DSP%d %s %x",\n'
+new_wm = '\tcase 1:\n\t\tret = snprintf(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "DSP%d %s %x",\n'
+assert old_wm in s, 'wm_adsp legacy snprintf pattern not found'
+wm.write_text(s.replace(old_wm, new_wm, 1))
+print('wm_adsp legacy snprintf ret assignment fixed')
 PY
 
 sudo apt-get update -qq
