@@ -1,0 +1,51 @@
+name: J716F Q706F 4.19.312 test
+
+on:
+  push:
+    branches: [test/q706f-4.19.312-j716f]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout Q706F lineage-21 source
+        uses: actions/checkout@v4
+        with:
+          repository: ungeskriptet/android_kernel_lenovo_sm8250
+          ref: 50476ae7baf25dac0ca6be24acec79d71f49ff36
+          path: q706f
+
+      - name: Build 4.19.312 Image and modules
+        run: bash ci/build-q706f-4.19.312.sh q706f
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q706f-4.19.312-build
+          path: |
+            dist-kernel/
+            dist-modules/
+          if-no-files-found: error
+
+      - name: Publish test release assets
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG=q706f-4.19.312-test
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-kernel/* dist-modules/* --clobber
+          else
+            gh release create "$TAG" dist-kernel/* dist-modules/* \
+              --title "J716F Q706F 4.19.312 test" \
+              --notes "Q706F lineage-21 50476ae + J716F 15 kernel patches. Kernel Image, System.map, config and built modules." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
