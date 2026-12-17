@@ -58,6 +58,7 @@ aarch64-linux-gnu-gcc --version | head -1
 echo "linker: $(aarch64-linux-gnu-ld --version | head -1)"
 
 cd "$KERNEL"
+trap 'grep -Ei "error:|undefined reference|not found|No rule|Error [1-9]" build.log | head -25 | while read -r line; do echo "::error::$line"; done' ERR
 echo "==> configure vendor/kona-perf_defconfig"
 make O=out vendor/kona-perf_defconfig 2>&1 | tee build.log
 

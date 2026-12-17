@@ -25,13 +25,36 @@ jobs:
       - name: Build 4.19.312 Image and modules
         run: bash ci/build-q706f-4.19.312.sh q706f
 
+      - name: Publish failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p debug-out
+          for f in q706f/build.log q706f/out/.config q706f/out/System.map q706f/out/Module.symvers q706f/out/arch/arm64/boot/Image; do
+            [ -e "$f" ] && cp -a "$f" debug-out/ || true
+          done
+          [ -d dist-kernel ] && cp -a dist-kernel debug-out/ || true
+          [ -d dist-modules ] && cp -a dist-modules debug-out/ || true
+          tar -C debug-out -czf q706f-debug.tar.gz .
+          TAG="q706f-4.19.312-debug-${{ github.run_number }}"
+          gh release create "$TAG" q706f-debug.tar.gz \
+            --title "J716F Q706F 4.19.312 build diagnostics" \
+            --notes "Failed build diagnostics for run ${{ github.run_number }}" \
+            --prerelease --target "$GITHUB_SHA" || \
+            gh release upload "$TAG" q706f-debug.tar.gz --clobber
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: q706f-4.19.312-build
           path: |
             dist-kernel/
             dist-modules/
-          if-no-files-found: error
+            q706f/build.log
+          if-no-files-found: warn
 
       - name: Publish test release assets
         if: success()
