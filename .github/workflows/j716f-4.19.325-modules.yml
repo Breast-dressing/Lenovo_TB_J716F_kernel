@@ -1,0 +1,29 @@
+name: J716F 4.19.325 modules
+on:
+  push:
+    branches: [test/linux-4.19.325-modules]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-modules:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch TB-J716F LOS module sources
+        run: |
+          git clone -q --filter=blob:none --no-checkout --depth=1 --branch lineage-24 https://github.com/wanfanggreat/android_kernel_lenovo_sm8250.git external-j716f-los
+          cd external-j716f-los
+          test "$(git rev-parse HEAD)" = "db9b120a4e5637548d5e01b6fa34964481124665"
+          git sparse-checkout init --cone
+          git sparse-checkout set techpack/audio techpack/data drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn drivers/staging/fw-api
+          git checkout -q
+      - run: bash ci/build-j716f-4.19.325-modules.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j716f-4.19.325-modules-raw
+          path: dist-modules/
+          if-no-files-found: error
