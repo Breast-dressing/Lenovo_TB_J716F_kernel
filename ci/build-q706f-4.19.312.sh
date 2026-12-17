@@ -45,6 +45,18 @@ for base in (root / 'techpack').glob('*'):
             p.write_text(s2)
             changed += 1
 print('techpack Kbuild path/flag rewrites:', changed)
+
+# Match the J716F stock 4.19.157/4.19.325 tree, which used
+# __copy_from_user() here. The Q706F 4.19.312 source uses the checked
+# copy_from_user(); GCC 7.5 rejects it at compile time because the local
+# dbg_buff array and the runtime count are not provably in bounds. This is a
+# compiler compatibility patch only; the copy itself is unchanged.
+ipa = root / 'drivers/platform/msm/ipa/ipa_v3/ipa_hw_stats.c'
+s = ipa.read_text()
+old_copy = 'missing = copy_from_user(dbg_buff, ubuf, count);'
+if old_copy in s:
+    ipa.write_text(s.replace(old_copy, 'missing = __copy_from_user(dbg_buff, ubuf, count);'))
+    print('ipa_hw_stats copy_from_user compatibility fix applied')
 PY
 
 sudo apt-get update -qq
