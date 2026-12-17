@@ -254,17 +254,23 @@ static int ctn730_parse_message(struct ctn730_dev *ctn730_dev, char cmd, char * 
 struct ctn730_dev *ctn730;
 
 int is_stylus_attached(void){
+	if (!ctn730)
+		return 0;
 	return ctn730->pen_info.attached;
 }
 EXPORT_SYMBOL_GPL(is_stylus_attached);
 int ctn730_notifier_register(struct notifier_block *nb)
 {
+	if (!ctn730)
+		return -ENODEV;
 	return blocking_notifier_chain_register(&ctn730->nh, nb);
 }
 EXPORT_SYMBOL_GPL(ctn730_notifier_register);
 
 int ctn730_notifier_unregister(struct notifier_block *nb)
 {
+	if (!ctn730)
+		return 0;
 	return blocking_notifier_chain_unregister(&ctn730->nh, nb);
 }
 EXPORT_SYMBOL_GPL(ctn730_notifier_unregister);

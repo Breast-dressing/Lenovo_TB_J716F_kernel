@@ -1,0 +1,41 @@
+name: J716F 4.19.325 log fixes
+
+on:
+  push:
+    branches: [fix/j716f-4.19.325-logs]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build fixed 4.19.325 Image
+        run: bash ci/build-audio.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j716f-4.19.325-logs-fix
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish test release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG=j716f-4.19.325-logs-fix
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "J716F 4.19.325 log fixes" \
+              --notes "MSI simple-msi-parent and CTN730 notifier NULL guards." \
+              --prerelease --target "$GITHUB_SHA"
+          fi

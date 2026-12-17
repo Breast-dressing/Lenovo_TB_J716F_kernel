@@ -18,8 +18,10 @@ make O=out -j$(nproc) -k Image 2>&1 | tee -a build.log
 mkdir dist
 cp out/arch/arm64/boot/Image out/System.map dist/
 cp out/.config dist/kernel.config
+cp out/Module.symvers dist/Module.symvers
+make O=out -s kernelrelease > dist/kernelrelease
 git rev-parse HEAD > dist/revision
 grep -aFq '4.047.2.20200503d' dist/Image
 grep -F es7210_i2c_probe dist/System.map
 grep -F dbmdx_common_probe dist/System.map
-(cd dist && sha256sum Image kernel.config System.map revision | tee SHA256SUMS)
+(cd dist && sha256sum Image kernel.config System.map Module.symvers kernelrelease revision | tee SHA256SUMS)

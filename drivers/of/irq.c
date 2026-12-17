@@ -789,14 +789,38 @@ struct irq_domain *of_msi_get_domain(struct device *dev,
 				     struct device_node *np,
 				     enum irq_domain_bus_token token)
 {
-	struct of_phandle_iterator it;
+	struct device_node *msi_np;
 	struct irq_domain *d;
-	int err;
 
-	of_for_each_phandle(&it, err, np, "msi-parent", "#msi-cells", 0) {
-		d = irq_find_matching_host(it.node, token);
-		if (d)
-			return d;
+	/* Check for a single msi-parent property.
+	 *
+	 * J716F's stock DTB uses msi-parent without #msi-cells.  Keep the
+	 * older simple-msi-parent handling so the PCIe MSI domain still
+	 * resolves on this DTB.
+	 */
+	msi_np = of_parse_phandle(np, "msi-parent", 0);
+	if (msi_np && !of_property_read_bool(msi_np, "#msi-cells")) {
+		d = irq_find_matching_host(msi_np, token);
+		if (!d)
+			of_node_put(msi_np);
+		return d;
+	}
+
+	if (token == DOMAIN_BUS_PLATFORM_MSI) {
+		/* Check for the complex msi-parent version */
+		struct of_phandle_args args;
+		int index = 0;
+
+		while (!of_parse_phandle_with_args(np, "msi-parent",
+						   "#msi-cells",
+						   index, &args)) {
+			d = irq_find_matching_host(args.np, token);
+			if (d)
+				return d;
+
+			of_node_put(args.np);
+			index++;
+		}
 	}
 
 	return NULL;
