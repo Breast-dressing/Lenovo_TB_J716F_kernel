@@ -71,10 +71,25 @@ for p in Path('techpack/audio').rglob('*'):
     s2 = s.replace('$(shell pwd)/kernel/msm-4.19', '$(srctree)')
     s2 = s2.replace('$(ANDROID_BUILD_TOP)/kernel/msm-4.19', '$(srctree)')
     s2 = s2.replace('$(TOP)/kernel/msm-4.19', '$(srctree)')
+    # GCC 7.5 does not recognize this vendor Clang warning switch; it becomes
+    # a hard error because the audio build also enables -Werror.
+    s2 = '\n'.join(line for line in s2.splitlines()
+                    if '-Wno-enum-conversion' not in line) + '\n'
     if s2 != s:
         p.write_text(s2)
         changed += 1
-print('audio Kbuild path rewrites:', changed)
+print('audio Kbuild path/flag rewrites:', changed)
+
+# GCC 7.5 enables -Wmaybe-uninitialized and the vendor code treats it as an
+# error.  The legacy firmware branch formatted the name but never stored the
+# length that the following subname appending logic relies on.
+wm = Path('techpack/audio/asoc/codecs/cs35l41/wm_adsp.c')
+s = wm.read_text()
+old_wm = '\tcase 1:\n\t\tsnprintf(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "DSP%d %s %x",\n'
+new_wm = '\tcase 1:\n\t\tret = snprintf(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "DSP%d %s %x",\n'
+assert old_wm in s, 'wm_adsp legacy snprintf pattern not found'
+wm.write_text(s.replace(old_wm, new_wm, 1))
+print('wm_adsp legacy ret assignment fixed')
 PY
 
 trap 'grep -Ei "error:|undefined reference|not found|No rule|Error [1-9]" build.log | head -40 | while read -r line; do echo "::error::$line"; done' ERR
