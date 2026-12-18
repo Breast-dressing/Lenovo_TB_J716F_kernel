@@ -1,8 +1,6 @@
 name: J716F 4.19.325 Android BPF
 
 on:
-  push:
-    branches: [fix/android15-bpf]
   workflow_dispatch:
 
 permissions:
