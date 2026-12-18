@@ -1,0 +1,60 @@
+name: Publish J716F build artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Source workflow run ID
+        required: true
+      artifact:
+        description: Artifact name
+        required: true
+      tag:
+        description: Release tag
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.run_id }}" --name "${{ inputs.artifact }}" --dir dist
+          ls -l dist
+
+      - name: Store artifact on temporary branch
+        run: |
+          set -euo pipefail
+          git config user.name 'DSH Artifact'
+          git config user.email 'dsh@localhost'
+          mkdir -p artifact
+          cp -a dist/. artifact/
+          git add -f artifact
+          git commit -m "Artifact ${{ inputs.tag }} from run ${{ inputs.run_id }}"
+          git push origin "HEAD:refs/heads/artifact/${{ inputs.tag }}"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "$TAG" \
+              --notes "Published from workflow run ${{ inputs.run_id }}." \
+              --prerelease
+          fi
