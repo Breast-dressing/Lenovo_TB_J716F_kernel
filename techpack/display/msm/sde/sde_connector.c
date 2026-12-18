@@ -86,6 +86,26 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	c_conn = bl_get_data(bd);
 	display = (struct dsi_display *) c_conn->display;
+	/*
+	 * Remember the level the backlight class is aiming for.  The panel's
+	 * on sequence runs before bridge enable() can push this level, so
+	 * dsi_panel_tx_cmd_set() uses it to leave the panel at the target
+	 * instead of the maximum brightness from the on sequence.
+	 */
+	if (display->panel && bd->props.brightness) {
+		u32 target = bd->props.brightness;
+		u32 bl_max = display->panel->bl_config.bl_max_level;
+		u32 ui_max = display->panel->bl_config.brightness_max_level;
+
+		if (target > bl_max)
+			target = bl_max;
+		target = mult_frac(target, bl_max, ui_max);
+		if (!target)
+			target = 1;
+		if (target > bl_max)
+			target = bl_max;
+		display->panel->bl_config.bl_target_level = target;
+	}
 	if (brightness > display->panel->bl_config.bl_max_level)
 		brightness = display->panel->bl_config.bl_max_level;
 

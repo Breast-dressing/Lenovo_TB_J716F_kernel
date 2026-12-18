@@ -792,6 +792,53 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
 
 	return rc;
 }
+static void dsi_panel_override_on_brightness(struct dsi_panel *panel,
+					     struct dsi_cmd_desc *cmds,
+					     u32 count)
+{
+	struct dsi_backlight_config *bl = &panel->bl_config;
+	u32 level, i;
+	u8 *buf;
+
+	/*
+	 * The panel's on sequence programs 0x51 to its maximum before it
+	 * sends display-on.  The real brightness is only written after
+	 * bridge enable, so the panel can show a full-brightness frame in
+	 * between even though it was configured for something much dimmer.
+	 *
+	 * The backlight class already knows the next level while the panel
+	 * is off.  Put that level into the on sequence itself, just like
+	 * the normal DCS brightness path would put it on the wire (high
+	 * byte first on this panel), so display-on comes up at the right
+	 * brightness.
+	 */
+	if (bl->type != DSI_BACKLIGHT_DCS || bl->bl_dcs_subtype == 0xc2 ||
+	    bl->bl_inverted_dbv || !bl->bl_target_level)
+		return;
+
+	level = bl->bl_target_level;
+	level = level * bl->bl_scale / MAX_BL_SCALE_LEVEL;
+	level = level * bl->bl_scale_sv / MAX_SV_BL_SCALE_LEVEL;
+	if (!level)
+		level = 1;
+	if (level > bl->bl_max_level)
+		level = bl->bl_max_level;
+
+	for (i = 0; i < count; i++) {
+		buf = (u8 *)cmds[i].msg.tx_buf;
+		if (!buf || cmds[i].msg.tx_len != 3 ||
+		    cmds[i].msg.type != MIPI_DSI_DCS_LONG_WRITE)
+			continue;
+		if (buf[0] != MIPI_DCS_SET_DISPLAY_BRIGHTNESS)
+			continue;
+
+		buf[1] = (level >> 8) & 0xff;
+		buf[2] = level & 0xff;
+		dsi_bl_log("onbl level=%u", level);
+		break;
+	}
+}
+
 static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 				enum dsi_cmd_set_type type)
 {
@@ -818,6 +865,9 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 			 panel->name, type);
 		goto error;
 	}
+
+	if (type == DSI_CMD_SET_ON)
+		dsi_panel_override_on_brightness(panel, cmds, count);
 
 	for (i = 0; i < count; i++) {
 		if (state == DSI_CMD_SET_STATE_LP)
@@ -1113,6 +1163,8 @@ void dsi_panel_bl_handoff(struct dsi_panel *panel)
 	struct dsi_backlight_config *bl = &panel->bl_config;
 
 	bl->bl_level = dsi_panel_get_brightness(bl);
+	if (!bl->bl_target_level)
+		bl->bl_target_level = bl->bl_level;
 }
 
 static int dsi_panel_pwm_register(struct dsi_panel *panel)
