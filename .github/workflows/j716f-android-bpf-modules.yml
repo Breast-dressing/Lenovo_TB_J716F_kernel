@@ -17,7 +17,7 @@ jobs:
         run: |
           git clone -q --filter=blob:none --no-checkout --depth=1 --branch lineage-24 https://github.com/wanfanggreat/android_kernel_lenovo_sm8250.git external-j716f-los
           cd external-j716f-los
-          test "$(git rev-parse HEAD)" = "db9b120a4e5637548d5e01b6fa34964481124665"
+          test "$(git rev-parse HEAD)" = "6ec5b5f1e9703e391e509800913390e2788136bd"
           git sparse-checkout init --cone
           git sparse-checkout set techpack/audio techpack/data drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn drivers/staging/fw-api
           git checkout -q
