@@ -18,6 +18,27 @@ jobs:
       - name: Build Android 15-17 BPF Image
         run: bash ci/build-audio.sh
 
+      - name: Publish build failure log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ ! -f build.log ]; then
+            echo "no build.log to publish"
+            exit 0
+          fi
+          TAG=j716f-4.19.325-android-bpf-log
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build.log --clobber
+          else
+            gh release create "$TAG" build.log \
+              --title "J716F Android BPF build logs" \
+              --notes "Latest failed build log." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: j716f-4.19.325-android-bpf
