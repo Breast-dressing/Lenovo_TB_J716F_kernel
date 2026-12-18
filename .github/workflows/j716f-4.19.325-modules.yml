@@ -1,7 +1,7 @@
 name: J716F 4.19.325 modules
 on:
   push:
-    branches: [test/linux-4.19.325-modules]
+    branches: [test/linux-4.19.325-modules, fix/j716f-audio-repeat]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,9 +21,13 @@ jobs:
           git sparse-checkout init --cone
           git sparse-checkout set techpack/audio techpack/data drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn drivers/staging/fw-api
           git checkout -q
+      - name: Apply CS35L41 mailbox ordering fix
+        run: gzip -dc ci/cs35l41-repeat.patch.gz | git -C external-j716f-los apply
       - run: bash ci/build-j716f-4.19.325-modules.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: j716f-4.19.325-modules-raw
-          path: dist-modules/
+          name: j716f-cs35l41-fix
+          path: |
+            out/**/audio_cirrus_cs35l41.ko
+            build.log
           if-no-files-found: error
