@@ -39,6 +39,11 @@ jobs:
           git config user.email 'dsh@localhost'
           mkdir -p artifact
           cp -a dist/. artifact/
+          find artifact -type f -size +90M -print0 | while IFS= read -r -d '' f; do
+            split -b 64M -d -a 2 "$f" "$f.part-"
+            rm "$f"
+          done
+          find artifact -type f -printf '%s %p\n' | sort -n
           git add -f artifact
           git commit -m "Artifact ${{ inputs.tag }} from run ${{ inputs.run_id }}"
           git push origin "HEAD:refs/heads/artifact/${{ inputs.tag }}"
