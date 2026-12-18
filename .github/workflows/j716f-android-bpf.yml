@@ -1,0 +1,41 @@
+name: J716F 4.19.325 Android BPF
+
+on:
+  push:
+    branches: [fix/android15-bpf]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Android 15-17 BPF Image
+        run: bash ci/build-audio.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j716f-4.19.325-android-bpf
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish test release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG=j716f-4.19.325-android-bpf-test
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "J716F 4.19.325 Android 15-17 BPF test" \
+              --notes "Test build: J607Z 325A17 BPF stack ported into J716F 4.19.325." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
