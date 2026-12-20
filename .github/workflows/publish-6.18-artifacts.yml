@@ -1,0 +1,42 @@
+name: Publish J716F 6.18 release assets to artifacts branch
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'j716f-artifacts-*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          rm -rf /tmp/j716f-artifacts
+          mkdir -p /tmp/j716f-artifacts
+          gh release download j716f-6.18-r2-build1 --repo "$GITHUB_REPOSITORY" --dir /tmp/j716f-artifacts
+          ls -lh /tmp/j716f-artifacts
+          gzip -9 -c /tmp/j716f-artifacts/Image > /tmp/j716f-artifacts/Image.gz
+          rm /tmp/j716f-artifacts/Image
+          sha256sum /tmp/j716f-artifacts/*
+
+      - name: Push artifacts branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cd /tmp/j716f-artifacts
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b artifacts-6.18-r2-build1
+          git add .
+          git commit -q -m "J716F 6.18 r2 kernel artifacts from run 50595701594"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/artifacts/6.18-r2-build1" --force
