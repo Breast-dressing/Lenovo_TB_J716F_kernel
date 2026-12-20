@@ -17,7 +17,7 @@ Android 17 用户态（GKI/Android 选项 + J716F 硬件），并生成 boot.img
 `arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts`，两者在寄存器地址、供电、
 GPIO 和面板时序上对应同一块板子。
 
-## 启动链路（r2 修复）
+## 启动链路（r1/r2 修复）
 
 首版 boot.img 刷入后直接回到 fastboot，没有内核日志。对照 4.19 可启动镜像和已在
 J716F 实机验证的主线项目（`windows0041/J716F-ubuntu` 的 7.4 移植、
@@ -44,8 +44,8 @@ J716F 实机验证的主线项目（`windows0041/J716F-ubuntu` 的 7.4 移植、
 刷机（boot 与 dtbo 必须一起刷，A/B 双槽一致）：
 
 ```sh
-fastboot flash boot_a boot-J716F-6.18-r2.img
-fastboot flash boot_b boot-J716F-6.18-r2.img
+fastboot flash boot_a boot-J716F-6.18-r3.img
+fastboot flash boot_b boot-J716F-6.18-r3.img
 fastboot flash dtbo_a dtbo-J716F-6.18-mainline-noop.img
 fastboot flash dtbo_b dtbo-J716F-6.18-mainline-noop.img
 fastboot set_active a
@@ -59,6 +59,41 @@ fastboot reboot
   会缺少 J716F 板级设备树。
 - 若仍回到 fastboot，先确认 `fastboot set_active a`（J716F 的 A/B 重试计数耗尽时
   会直接进 fastboot），并确认两个槽的 dtbo 都已写入。
+- r2 刷入后仍直接回 fastboot；继续定位见下面的 r3 用户态适配。
+
+
+## Android 用户态适配（r3）
+
+r2 仍回 fastboot 后，用已有 4.19 实机日志确认了三个关键事实：
+
+- `androidboot.dtb_idx=0`、`androidboot.dtbo_idx=1`、`slot_suffix=_a`，说明
+  J716F（board-id `0x2010008`）的 DTB/DTBO 选择本来就是对的。
+- ABL 给出的 `androidboot.boot_devices=soc/1d84000.ufshc` 是 4.19 的节点名。
+  主线 6.18 的 `soc@0` SoC 总线对应的 sysfs 路径是
+  `/sys/devices/platform/soc@0/1d84000.ufshc`（`Documentation/ABI/testing/
+  sysfs-devices-platform-soc-ipa` 也展示了同样的 `soc@0/...` 形式）。
+- AOSP first-stage 的 `GetBootDevices()` **先读 /proc/cmdline，并且只取第一个**
+  `androidboot.boot_devices=`；ABL 追加的旧值排在 boot 头 cmdline 之后。
+
+因此 r3 只在用户态做适配，**不改内核 Device Tree，不把 `soc@0` 伪装成 `soc`**：
+
+- `j716f/repack_boot_618.py`：在 boot header 的 `cmdline`（offset 64，512 字节）
+  最前面写 `androidboot.boot_devices=soc@0/1d84000.ufshc`；若 512 字节放不下，
+  则写入 `extra_cmdline`。同时把 stock ramdisk 的 `/fstab.qcom` 里旧的
+  `platform/soc/...` 改为 `platform/soc@0/...`。校验 cmdline 的第一条
+  `boot_devices`、ramdisk 内容、header id 与 dtb_size。
+- `j716f/adapt_vendor_618.py`：复制原厂 `vendor.img` 后，只改文本文件里的旧
+  `soc`/`soc.0` 路径（fstab、init/qcom 脚本、`ueventd.rc`、SELinux path
+  patterns），并保留每个文件的 mode/uid/gid/SELinux xattr。原厂 `vendor.img`
+  不覆盖；本次适配镜像在
+  `/storage/emulated/0/J716F/vendor-6.18.img`（sha256
+  `aa6945a6e824f5a99e2edf9e783d0ff277a5a1fe1ef74ce8670eda03f0b1f8a3`）。
+- 目前 vendor 里嵌有 QCOM 路径的 ELF（USB HAL、`libsdmcore.so`、display HAL、
+  thermal-engine 等）和 `/lib/modules` 的 4.19 模块没有动；它们依赖的是 vendor
+  kernel ABI，不是文本差异，后续需要用主线模块/标准 HAL 适配。
+
+r3 boot 沿用 r2 的 Image/DTB（没有重新编译内核），只重新打包 cmdline、ramdisk
+并校验；刷机顺序见下面“构建”和交付目录的 `README-FLASH.md`。
 
 
 ## 6.18 回移内容
@@ -73,9 +108,12 @@ fastboot reboot
 - `arch/arm64/configs/j716f_defconfig`：以 J716F 7.3.1 硬件配置为基线，补入 Android 17
   所需的 binder/binderfs/SELinux/dm-verity 等选项，同时恢复 SPMI PMIC arbiter 并关闭
   GKI 带来的调试项。不要再用 `gki_defconfig` 覆盖它。
-- `j716f/repack_boot_618.py`：原厂 boot 壳 + 6.18 Image + 6.18 DTB 打包脚本
-  （更新 `dtb_size` 与 boot header SHA1 id）。
+- `j716f/repack_boot_618.py`：原厂 boot 壳 + 6.18 Image + 6.18 DTB 打包脚本；
+  更新 `dtb_size` 与 boot header SHA1 id，并在 r3 中做
+  `androidboot.boot_devices`、ramdisk `/fstab.qcom` 的主线用户态适配。
 - `j716f/make_noop_dtbo.py`：为原厂 `dtbo_a/b` 生成与主线 DTB 兼容的 no-op DTBO。
+- `j716f/adapt_vendor_618.py`：把原厂 vendor 文本文件中的旧 `soc` 路径适配为
+  主线 `soc@0`（输出新镜像，不改原厂镜像）。
 
 驱动/固件（从 7.3.1 移植回 6.18，解决 API 断裂）：
 
@@ -98,6 +136,11 @@ fastboot reboot
 - 音频栈（CS35L41/ES7210、q6asm/q6afe/q6dsp-lpass、`sm8250.c` 机器驱动）暂未回移。
 - 7.3.1 的诊断/冻结定位代码（`CONFIG_QCOM_J716F_DIAG=n`）：源文件已带入，
   默认关闭；GPU/DPU 诊断开关未启用。
+- 6.18 的 `CONFIG_QCOM_Q6V5_PAS=m`、`CONFIG_ATH11K*` 等模块没有随 r2/r3 的
+  Image 一起构建；GPU/ADSP 固件加载和 WiFi 等依赖它们，需要在后续构建中带
+  modules 并放进 ramdisk 或 vendor。
+- vendor 的 4.19 `/lib/modules` 和 QCOM display/GPU/USB/thermal 等 HAL 二进制尚未
+  替换为适配主线 ABI 的版本；这属于完整 Android 17 用户态移植的后续工作。
 
 ## API 断裂点与 6.18 适配
 
@@ -130,7 +173,10 @@ python3 j716f/make_noop_dtbo.py \
 python3 j716f/repack_boot_618.py \
   "$O/arch/arm64/boot/Image" \
   "$O/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb" \
-  /path/to/stock_boot.img boot-J716F-6.18-r2.img
+  /path/to/stock_boot.img boot-J716F-6.18-r3.img
+
+# 生成适配主线路径的 vendor 镜像（不覆盖原厂 vendor.img）
+python3 j716f/adapt_vendor_618.py vendor.img vendor-6.18.img
 ```
 
 `j716f_defconfig` 是完整配置，直接作为 `.config` 使用；不要在其上再合并
@@ -151,13 +197,38 @@ workflow 上传 artifact `j716f-6.18-kernel`（`Image`、`sm8250-lenovo-j716f.dt
 把同样四个文件作为 release asset。原厂 boot 壳/DTBO 属于私有固件，不在 CI 中；
 下载 Image/DTB 后用上面的 `repack_boot_618.py` 在本地打包 boot.img。
 
+r2 已用该 workflow 构建成功（tag `j716f-6.18-r2-build1`，run 50595701594），
+产物另由 `publish-6.18-artifacts.yml` 镜像到 `artifacts/6.18-r2-build1` 分支
+（`Image.gz` 等），供 SSH git 稳定拉取。
+
 ## 验证状态
 
 - 首版 boot.img（2026-12-20 08:24 本地构建）刷机后直接回 fastboot，确认是 boot 头
-  `dtb_size` 未更新并缺少主线 no-op DTBO；修复见“启动链路（r2 修复）”。
-- r2 通过 GitHub Actions（`ubuntu-24.04`，clang/LLD 18）构建，tag
-  `j716f-6.18-r2-build1`。产物为 Actions artifact `j716f-6.18-kernel` 和同名
-  Pre-release 的 `Image` / `sm8250-lenovo-j716f.dtb` / `j716f_defconfig.used` /
-  `BUILD-INFO.txt`。
-- r2 的 Image、boot.img 校验值在云端构建完成并本地打包后写入本文件；
-  尚未在真机刷入验证。
+  `dtb_size` 未更新并缺少主线 no-op DTBO；r2 修正后仍直接回 fastboot。
+- r2 通过 GitHub Actions（`ubuntu-24.04`，clang/LLD 18.1.3，`ARCH=arm64 LLVM=1`）
+  构建成功：commit `5be52c5d3`、tag `j716f-6.18-r2-build1`，运行
+  https://github.com/Breast-dressing/Lenovo_TB_J716F_kernel/actions/runs/50595701594 。
+  Image 38,963,712 字节，`6.18.0-rc6-perf+`，
+  SHA256 `aa9a260bb477ab4eac672bfea524c7466f2f8adcc031827c20731d87fb41581b`；
+  DTB 176,193 字节，SHA256 `c3526b1934c20ba560d2a983aadb0d11cc7f18f204195a7d9cf34e23e5e8026d`。
+  CI 使用的配置为 artifact `j716f_defconfig.used`
+  （SHA256 `31af72ca9ac5605ce6cb6bb6d80675ee3781b30348885dcf0b94df0a369d3173`），
+  与仓库 `j716f_defconfig` 的差异仅为主机工具链探测符号（Rust/Pahole）。
+- r2 boot.img 已本地打包并校验：100,663,296 字节，
+  SHA256 `a7df129422f662fb114a005d7cc3d22ffd5f0c84333d3befe4e39ab447d51f0e`；
+  `dtb_size=176193`、boot header SHA1 id 与 kernel/DTB 字节均一致。
+  no-op DTBO 49,152 字节，SHA256
+  `2576c72c719f306f774f162deb13913aac9aa009ccf8c61060b02a803a6c21a8`，
+  11 个 entry 逐个验证不改变主线 DTB。
+- 产物位于 Release `j716f-6.18-r2-build1` 和分支
+  `artifacts/6.18-r2-build1`（`Image.gz`、DTB、配置、`BUILD-INFO.txt`）；
+  交付目录为 `/storage/emulated/0/Download/DSH-Go/J716F-6.18/`。
+- r3 用户态适配（未重新编译内核）：boot header cmdline 首条
+  `androidboot.boot_devices=soc@0/1d84000.ufshc`，ramdisk `/fstab.qcom` 的
+  `soc` 路径改为 `soc@0`。r3 boot.img 100,663,296 字节，SHA256
+  `546d08f8ee051e1a2798bb8ff4fb272a7b1031fc97e93cf14489676359d59786`。
+  vendor 适配镜像（文本路径，保留原厂模块/HAL）：
+  `vendor-6.18.img` 734,736,384 字节，SHA256
+  `aa6945a6e824f5a99e2edf9e783d0ff277a5a1fe1ef74ce8670eda03f0b1f8a3`。
+- r3 尚未在真机刷入验证；需要同时刷 `boot_a/b`、no-op `dtbo_a/b`，vendor 适配
+  镜像按 `README-FLASH.md` 的说明在合适阶段刷入。
