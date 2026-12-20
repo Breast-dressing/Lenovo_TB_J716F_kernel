@@ -6286,4 +6286,4 @@ CONFIG_DEBUG_ALIGN_RODATA=y
 # CONFIG_CORESIGHT is not set
 CONFIG_BPF_LSM=y
 CONFIG_BPF_PRELOAD=y
-CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,smack,selinux,tomoyo,apparmor,bpf"
+CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf"
