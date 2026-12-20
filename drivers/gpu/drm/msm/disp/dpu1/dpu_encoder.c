@@ -398,6 +398,19 @@ static void _dpu_encoder_setup_dither(struct dpu_hw_pingpong *hw_pp, unsigned bp
 		dither_cfg.c3_bitdepth = 6;
 		dither_cfg.temporal_en = 0;
 		break;
+	case 8:
+		/*
+		 * 8 bpc output: the vendor default quantiser carries four
+		 * 8-bit components, temporal dithering off, and the 4x4
+		 * matrix below.  dither_depth_map[8] = 3 makes the BITDEPTH
+		 * register 0xFF.
+		 */
+		dither_cfg.c0_bitdepth = 8;
+		dither_cfg.c1_bitdepth = 8;
+		dither_cfg.c2_bitdepth = 8;
+		dither_cfg.c3_bitdepth = 8;
+		dither_cfg.temporal_en = 0;
+		break;
 	default:
 		hw_pp->ops.setup_dither(hw_pp, NULL);
 		return;

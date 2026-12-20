@@ -880,7 +880,10 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_resources;
 	}
 
-	if (desc && desc->no_dma_support)
+	if (of_property_read_bool(dev->of_node, "qcom,force-fifo")) {
+		/* J716F touch bus: GPI DMA times out; force the FIFO/PIO path */
+		fifo_disable = false;
+	} else if (desc && desc->no_dma_support)
 		fifo_disable = false;
 	else
 		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;

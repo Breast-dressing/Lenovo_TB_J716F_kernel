@@ -143,12 +143,16 @@ struct rpmh_vreg {
  *				"ldo%s1" for RPMh resource "ldoa1".
  * @supply_name:		Parent supply regulator name
  * @hw_data:			Configuration data for this PMIC regulator type
+ * @resource_name_fixed:	Optional explicit RPMh resource name.  The generic
+ *				LDO/SMPS name formats cannot express PM8150A's
+ *				"ldocN" resources.
  */
 struct rpmh_vreg_init_data {
 	const char			*name;
 	const char			*resource_name;
 	const char			*supply_name;
 	const struct rpmh_vreg_hw_data	*hw_data;
+	const char			*resource_name_fixed;
 };
 
 /**
@@ -433,8 +437,12 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 		return -EINVAL;
 	}
 
-	scnprintf(rpmh_resource_name, sizeof(rpmh_resource_name),
-		rpmh_data->resource_name, pmic_id);
+	if (rpmh_data->resource_name_fixed)
+		scnprintf(rpmh_resource_name, sizeof(rpmh_resource_name), "%s",
+			  rpmh_data->resource_name_fixed);
+	else
+		scnprintf(rpmh_resource_name, sizeof(rpmh_resource_name),
+			  rpmh_data->resource_name, pmic_id);
 
 	vreg->addr = cmd_db_read_addr(rpmh_resource_name);
 	if (!vreg->addr) {
@@ -912,6 +920,14 @@ static const struct rpmh_vreg_hw_data pmic5_bob = {
 	.supply_name	= _supply_name, \
 }
 
+#define RPMH_VREG_EXPLICIT(_name, _hw_data, _supply_name, _rsc) \
+{ \
+	.name			= _name, \
+	.hw_data		= _hw_data, \
+	.supply_name		= _supply_name, \
+	.resource_name_fixed	= _rsc, \
+}
+
 static const struct rpmh_vreg_init_data pm8998_vreg_data[] = {
 	RPMH_VREG("smps1",  "smp%s1",  &pmic4_ftsmps426, "vdd-s1"),
 	RPMH_VREG("smps2",  "smp%s2",  &pmic4_ftsmps426, "vdd-s2"),
@@ -1030,6 +1046,28 @@ static const struct rpmh_vreg_init_data pm8150l_vreg_data[] = {
 	RPMH_VREG("ldo10",  "ldo%s10", &pmic5_pldo,      "vdd-l9-l10"),
 	RPMH_VREG("ldo11",  "ldo%s11", &pmic5_pldo,      "vdd-l7-l11"),
 	RPMH_VREG("bob",    "bob%s1",  &pmic5_bob,       "vdd-bob"),
+	{}
+};
+
+/*
+ * PM8150A LDOs are exposed as "ldocN" RPMh resources.  The generic LDO name
+ * format ("ldo%s%d") cannot express these, so use explicit resource names.
+ * The J716F touch controller's 1.8 V core rail is ldoc1 and the fingerprint
+ * sensor uses ldoc10.
+ */
+static const struct rpmh_vreg_init_data pm8150a_ldoc_vreg_data[] = {
+	RPMH_VREG_EXPLICIT("ldoc1", &pmic5_pldo, "vdd-l1-l2", "ldoc1"),
+	RPMH_VREG_EXPLICIT("ldoc2", &pmic5_pldo, "vdd-l1-l2", "ldoc2"),
+	RPMH_VREG_EXPLICIT("ldoc3", &pmic5_pldo, "vdd-l3", "ldoc3"),
+	RPMH_VREG_EXPLICIT("ldoc4", &pmic5_pldo, "vdd-l4-l5-l6", "ldoc4"),
+	RPMH_VREG_EXPLICIT("ldoc5", &pmic5_pldo, "vdd-l4-l5-l6", "ldoc5"),
+	RPMH_VREG_EXPLICIT("ldoc6", &pmic5_pldo, "vdd-l4-l5-l6", "ldoc6"),
+	RPMH_VREG_EXPLICIT("ldoc7", &pmic5_pldo, "vdd-l7", "ldoc7"),
+	RPMH_VREG_EXPLICIT("ldoc8", &pmic5_pldo, "vdd-l8", "ldoc8"),
+	RPMH_VREG_EXPLICIT("ldoc9", &pmic5_pldo, "vdd-l9-l10", "ldoc9"),
+	RPMH_VREG_EXPLICIT("ldoc10", &pmic5_pldo, "vdd-l9-l10", "ldoc10"),
+	RPMH_VREG_EXPLICIT("ldoc11", &pmic5_pldo, "vdd-l11", "ldoc11"),
+	RPMH_VREG_EXPLICIT("ldoc12", &pmic5_pldo, "vdd-l12", "ldoc12"),
 	{}
 };
 
@@ -1628,6 +1666,10 @@ static const struct of_device_id __maybe_unused rpmh_regulator_match_table[] = {
 	{
 		.compatible = "qcom,pm8150l-rpmh-regulators",
 		.data = pm8150l_vreg_data,
+	},
+	{
+		.compatible = "qcom,pm8150a-ldoc-rpmh-regulators",
+		.data = pm8150a_ldoc_vreg_data,
 	},
 	{
 		.compatible = "qcom,pm8350-rpmh-regulators",

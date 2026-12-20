@@ -229,6 +229,7 @@ struct qca_serdev {
 	u32 init_speed;
 	u32 oper_speed;
 	bool bdaddr_property_broken;
+	bool no_ibs_sleep;
 	const char *firmware_name[2];
 };
 
@@ -638,6 +639,16 @@ static int qca_open(struct hci_uart *hu)
 
 		if (qcadev->oper_speed)
 			hu->oper_speed = qcadev->oper_speed;
+
+		/*
+		 * Lenovo J716F: the QCA6390 does not survive the in-band
+		 * sleep / system-suspend sequence on this board.  When the
+		 * DT asks for it, keep the BT core awake (a 24 h idle
+		 * timer) and skip the SLEEP_IND in qca_suspend(), so the
+		 * controller still answers HCI commands after s2idle.
+		 */
+		if (qcadev->no_ibs_sleep)
+			qca->tx_idle_delay = 24 * 60 * 60 * 1000;
 	}
 
 	timer_setup(&qca->wake_retrans_timer, hci_ibs_wake_retrans_timeout, 0);
@@ -2014,6 +2025,8 @@ retry:
 out:
 	if (ret && retries < MAX_INIT_RETRIES) {
 		bt_dev_warn(hdev, "Retry BT power ON:%d", retries);
+		/* Lenovo J716F: give BT_EN time to actually reset the QCA6390 */
+		msleep(200);
 		qca_power_shutdown(hu);
 		if (hu->serdev) {
 			serdev_device_close(hu->serdev);
@@ -2354,6 +2367,8 @@ static int qca_serdev_probe(struct serdev_device *serdev)
 
 	qcadev->bdaddr_property_broken = device_property_read_bool(&serdev->dev,
 			"qcom,local-bd-address-broken");
+	qcadev->no_ibs_sleep = device_property_read_bool(&serdev->dev,
+			"qcom,no-ibs-sleep");
 
 	if (data)
 		qcadev->btsoc_type = data->soc_type;
@@ -2592,6 +2607,16 @@ static int __maybe_unused qca_suspend(struct device *dev)
 	int ret = 0;
 	u8 cmd;
 	u32 wait_timeout = 0;
+
+	/*
+	 * Lenovo J716F: this board's QCA6390 does not recover from the
+	 * in-band sleep sequence when the UART is suspended (the HCI core
+	 * then times out reading the QCA version, three retries, and the
+	 * controller stays DOWN until reboot).  Keep the BT core powered
+	 * across system sleep instead; the cost is idle power in s2idle.
+	 */
+	if (qcadev->no_ibs_sleep)
+		return 0;
 
 	set_bit(QCA_SUSPENDING, &qca->flags);
 
