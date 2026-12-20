@@ -1,0 +1,108 @@
+name: Build J716F 7.4-rc2 mainline test kernel
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'j716f-7.4-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            gcc-14-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev \
+            libdw-dev libdwarf-dev dwarves cpio kmod lz4 zstd \
+            device-tree-compiler python3 patch
+          aarch64-linux-gnu-gcc-14 --version | head -n1
+
+      - name: Fetch pinned J716F 7.4-rc2 source
+        env:
+          SRC_COMMIT: 59a38b00bbcad352ae6ea0db3163268551f17a5f
+        run: |
+          set -e
+          curl --fail --location --retry 3 \
+            "https://github.com/windows0041/J716F-ubuntu/archive/${SRC_COMMIT}.tar.gz" \
+            -o /tmp/j716f-ubuntu.tar.gz
+          mkdir -p /tmp/j716f-src
+          tar -xzf /tmp/j716f-ubuntu.tar.gz -C /tmp/j716f-src --strip-components=1
+          test -f /tmp/j716f-src/kernel/linux-7.4-rc2/Makefile
+          head -n4 /tmp/j716f-src/kernel/linux-7.4-rc2/Makefile
+
+      - name: Configure J716F 7.4-rc2
+        run: |
+          set -e
+          mkdir -p out
+          cp /tmp/j716f-src/kernel/linux-7.4-rc2/j716f.config out/.config
+          make -C /tmp/j716f-src/kernel/linux-7.4-rc2 O="$PWD/out" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CC=aarch64-linux-gnu-gcc-14 olddefconfig
+          grep -E '^CONFIG_(LOCALVERSION|ANDROID_BINDER_IPC|SECURITY_SELINUX|DM_VERITY)=' out/.config || true
+
+      - name: Build Image and J716F DTB
+        run: |
+          set -e
+          jobs=$(nproc)
+          [ "$jobs" -gt 4 ] && jobs=4
+          echo "using -j$jobs"
+          make -C /tmp/j716f-src/kernel/linux-7.4-rc2 O="$PWD/out" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CC=aarch64-linux-gnu-gcc-14 -j"$jobs" \
+            Image qcom/sm8250-lenovo-j716f.dtb
+
+      - name: Collect artifacts
+        run: |
+          set -e
+          cp out/arch/arm64/boot/Image out/Image
+          cp out/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
+          cp out/.config out/j716f-7.4-rc2.config.used
+          {
+            echo "workflow_commit=$GITHUB_SHA"
+            echo "source_repo=https://github.com/windows0041/J716F-ubuntu"
+            echo "source_commit=59a38b00bbcad352ae6ea0db3163268551f17a5f"
+            echo "upstream_linux=7.4.0-rc2"
+            echo "gcc=$(aarch64-linux-gnu-gcc-14 --version | head -n1)"
+            echo "kernel_release=$(cat out/include/config/kernel.release)"
+            echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            sha256sum out/Image out/sm8250-lenovo-j716f.dtb out/j716f-7.4-rc2.config.used
+          } | tee out/BUILD-INFO.txt
+          ls -lh out/Image out/sm8250-lenovo-j716f.dtb
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-7.4-rc2-kernel
+          path: |
+            out/Image
+            out/sm8250-lenovo-j716f.dtb
+            out/j716f-7.4-rc2.config.used
+            out/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish pre-release for tagged builds
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
+              out/j716f-7.4-rc2.config.used out/BUILD-INFO.txt \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
+              out/j716f-7.4-rc2.config.used out/BUILD-INFO.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "J716F 7.4-rc2 mainline Linux test $tag" \
+              --notes "GitHub Actions build of J716F 7.4-rc2 mainline source at windows0041/J716F-ubuntu@59a38b00bbcad352ae6ea0db3163268551f17a5f. Kernel Image and DTB only; mainline Linux (Ubuntu) target, not Android ACK. No boot.img assembled." \
+              --prerelease --verify-tag
+          fi
