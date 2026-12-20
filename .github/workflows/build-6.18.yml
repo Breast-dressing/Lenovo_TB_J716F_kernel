@@ -1,0 +1,98 @@
+name: Build J716F 6.18 kernel
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'j716f-6.18-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev libdw-dev libdwarf-dev \
+            cpio kmod lz4 zstd device-tree-compiler python3 \
+            clang lld llvm gcc-aarch64-linux-gnu
+          echo "nproc=$(nproc)"
+          clang --version | head -n1
+          ld.lld --version | head -n1
+
+      - name: Configure J716F 6.18
+        run: |
+          set -e
+          mkdir -p out
+          cp arch/arm64/configs/j716f_defconfig out/.config
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -q '^CONFIG_SPMI_MSM_PMIC_ARB=y$' out/.config
+          if grep -q '^CONFIG_KASAN=y$' out/.config; then echo 'KASAN unexpectedly enabled'; exit 1; fi
+          if grep -q '^CONFIG_KFENCE=y$' out/.config; then echo 'KFENCE unexpectedly enabled'; exit 1; fi
+          if grep -q '^CONFIG_CFI=y$' out/.config; then echo 'CFI unexpectedly enabled'; exit 1; fi
+          grep -E '^CONFIG_(LOCALVERSION|SPMI_MSM_PMIC_ARB|CMDLINE|ANDROID_BINDER_IPC|SECURITY_SELINUX|DM_VERITY)=' out/.config || true
+
+      - name: Build Image and J716F DTB
+        run: |
+          set -e
+          jobs=$(nproc)
+          [ "$jobs" -gt 4 ] && jobs=4
+          echo "using -j$jobs"
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            -j"$jobs" Image qcom/sm8250-lenovo-j716f.dtb
+
+      - name: Collect artifacts
+        run: |
+          set -e
+          cp out/arch/arm64/boot/Image out/Image
+          cp out/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
+          cp out/.config out/j716f_defconfig.used
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner=$(uname -srm)"
+            echo "clang=$(clang --version | head -n1)"
+            echo "kernel_release=$(cat out/include/config/kernel.release)"
+            echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            sha256sum out/Image out/sm8250-lenovo-j716f.dtb out/j716f_defconfig.used
+          } | tee out/BUILD-INFO.txt
+          ls -lh out/Image out/sm8250-lenovo-j716f.dtb
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-6.18-kernel
+          path: |
+            out/Image
+            out/sm8250-lenovo-j716f.dtb
+            out/j716f_defconfig.used
+            out/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish pre-release for tagged builds
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
+              out/j716f_defconfig.used out/BUILD-INFO.txt --clobber
+          else
+            gh release create "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
+              out/j716f_defconfig.used out/BUILD-INFO.txt \
+              --title "J716F 6.18 kernel $tag" \
+              --notes "GitHub Actions build of $GITHUB_SHA. Kernel Image and J716F DTB only; the proprietary stock boot shell and DTBO are combined locally into boot.img." \
+              --prerelease --verify-tag
+          fi
