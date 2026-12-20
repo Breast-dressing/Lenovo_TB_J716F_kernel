@@ -89,6 +89,8 @@ struct bucket {
 #define HASHTAB_MAP_LOCK_COUNT 8
 #define HASHTAB_MAP_LOCK_MASK (HASHTAB_MAP_LOCK_COUNT - 1)
 
+static struct lock_class_key htab_lock_class;
+
 struct bpf_htab {
 	struct bpf_map map;
 	struct bucket *buckets;
@@ -102,7 +104,6 @@ struct bpf_htab {
 	u32 n_buckets;	/* number of hash buckets */
 	u32 elem_size;	/* size of each element in bytes */
 	u32 hashrnd;
-	struct lock_class_key lockdep_key;
 	int __percpu *map_locked[HASHTAB_MAP_LOCK_COUNT];
 };
 
@@ -146,11 +147,11 @@ static void htab_init_buckets(struct bpf_htab *htab)
 		if (htab_use_raw_lock(htab)) {
 			raw_spin_lock_init(&htab->buckets[i].raw_lock);
 			lockdep_set_class(&htab->buckets[i].raw_lock,
-					  &htab->lockdep_key);
+					  &htab_lock_class);
 		} else {
 			spin_lock_init(&htab->buckets[i].lock);
 			lockdep_set_class(&htab->buckets[i].lock,
-					  &htab->lockdep_key);
+					  &htab_lock_class);
 		}
 		cond_resched();
 	}
@@ -452,7 +453,6 @@ static struct bpf_map *htab_map_alloc(union bpf_attr *attr)
 	if (!htab)
 		return ERR_PTR(-ENOMEM);
 
-	lockdep_register_key(&htab->lockdep_key);
 
 	bpf_map_init_from_attr(&htab->map, attr);
 
@@ -549,7 +549,6 @@ free_map_locked:
 free_charge:
 	bpf_map_charge_finish(&htab->map.memory);
 free_htab:
-	lockdep_unregister_key(&htab->lockdep_key);
 	kfree(htab);
 	return ERR_PTR(err);
 }
@@ -1396,7 +1395,6 @@ static void htab_map_free(struct bpf_map *map)
 	bpf_map_area_free(htab->buckets);
 	for (i = 0; i < HASHTAB_MAP_LOCK_COUNT; i++)
 		free_percpu(htab->map_locked[i]);
-	lockdep_unregister_key(&htab->lockdep_key);
 	kfree(htab);
 }
 

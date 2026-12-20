@@ -26,6 +26,10 @@
 #include <linux/sysfs.h>
 #include <net/sock.h>
 
+/* BTF section symbols; weakly resolved when CONFIG_DEBUG_INFO_BTF is off. */
+extern char __weak __start_BTF[];
+extern char __weak __stop_BTF[];
+
 /* BTF (BPF Type Format) is the meta data format which describes
  * the data types of BPF program/map.  Hence, it basically focus
  * on the C programming language which the modern BPF is primary
