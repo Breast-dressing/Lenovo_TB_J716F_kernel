@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-modules:
@@ -17,14 +17,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch TB-J716F LOS module sources
+      - name: Fetch TB-J716F LOS module sources at pinned commit
         run: |
-          git clone -q --filter=blob:none --no-checkout --depth=1 --branch lineage-24 https://github.com/wanfanggreat/android_kernel_lenovo_sm8250.git external-j716f-los
+          set -e
+          rm -rf external-j716f-los
+          git init -q external-j716f-los
           cd external-j716f-los
-          test "$(git rev-parse HEAD)" = "db9b120a4e5637548d5e01b6fa34964481124665"
+          git remote add origin https://github.com/wanfanggreat/android_kernel_lenovo_sm8250.git
           git sparse-checkout init --cone
           git sparse-checkout set techpack/audio techpack/data drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn drivers/staging/fw-api
-          git checkout -q
+          if git fetch -q --filter=blob:none --depth=1 origin db9b120a4e5637548d5e01b6fa34964481124665; then
+            git checkout -q FETCH_HEAD
+          else
+            git fetch -q --filter=blob:none origin lineage-24
+            git checkout -q db9b120a4e5637548d5e01b6fa34964481124665
+          fi
+          test "$(git rev-parse HEAD)" = "db9b120a4e5637548d5e01b6fa34964481124665"
+          git log -1 --oneline
 
       - name: Apply CS35L41 mailbox ordering fix
         run: gzip -dc ci/cs35l41-repeat.patch.gz | git -C external-j716f-los apply
@@ -40,6 +49,8 @@ jobs:
           [ -f out/Module.symvers ] && cp out/Module.symvers dist-modules/Module.symvers
           [ -f out/.config ] && cp out/.config dist-modules/kernel.config
           [ -f out/System.map ] && cp out/System.map dist-modules/System.map
+          [ -f wrapper-build.log ] && cp wrapper-build.log dist-modules/wrapper-build.log || true
+          [ -f build.log ] && cp build.log dist-modules/build.log || true
           if [ -d out ]; then
             (cd out && find . -name '*.ko' -print0 | tar --null -T - -czf ../dist-modules/modules-built.tar.gz) || true
             (cd out && find . -name '*.ko' | sort) > dist-modules/module-paths.txt || true
@@ -78,6 +89,26 @@ jobs:
             dist-modules/**
             out/**/*.ko
           if-no-files-found: warn
+
+      - name: Publish module artifacts to public prerelease
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          tag=j716f-vendor-modules-4.19.325-5.15bpf
+          ls -l dist-modules || true
+          files=$(find dist-modules -maxdepth 1 -type f 2>/dev/null | sort)
+          test -n "$files"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+          else
+            gh release create "$tag" $files \
+              --title "J716F vendor modules for 4.19.325 + 5.15-bpf" \
+              --notes "Built from final source branch 4.19.325-5.15bpf (cb79bc04f); CI run $GITHUB_RUN_ID." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
 
       - name: Verify module build completeness
         if: always()
