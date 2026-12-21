@@ -1,0 +1,93 @@
+name: J716F final vendor modules
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-modules:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch TB-J716F LOS module sources
+        run: |
+          git clone -q --filter=blob:none --no-checkout --depth=1 --branch lineage-24 https://github.com/wanfanggreat/android_kernel_lenovo_sm8250.git external-j716f-los
+          cd external-j716f-los
+          test "$(git rev-parse HEAD)" = "db9b120a4e5637548d5e01b6fa34964481124665"
+          git sparse-checkout init --cone
+          git sparse-checkout set techpack/audio techpack/data drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn drivers/staging/fw-api
+          git checkout -q
+
+      - name: Apply CS35L41 mailbox ordering fix
+        run: gzip -dc ci/cs35l41-repeat.patch.gz | git -C external-j716f-los apply
+
+      - name: Build all vendor modules
+        run: bash ci/build-j716f-4.19.325-modules.sh
+
+      - name: Collect module artifacts
+        if: always()
+        run: |
+          mkdir -p dist-modules
+          [ -f out/arch/arm64/boot/Image ] && cp out/arch/arm64/boot/Image dist-modules/Image
+          [ -f out/Module.symvers ] && cp out/Module.symvers dist-modules/Module.symvers
+          [ -f out/.config ] && cp out/.config dist-modules/kernel.config
+          [ -f out/System.map ] && cp out/System.map dist-modules/System.map
+          if [ -d out ]; then
+            (cd out && find . -name '*.ko' -print0 | tar --null -T - -czf ../dist-modules/modules-built.tar.gz) || true
+            (cd out && find . -name '*.ko' | sort) > dist-modules/module-paths.txt || true
+            find out -name 'audio_cirrus_cs35l41.ko' -printf '%p\n' > dist-modules/cs35l41-paths.txt || true
+          fi
+          printf 'kernel_commit=%s\n' "$(git rev-parse HEAD)" > dist-modules/revision
+          [ -f out/Module.symvers ] && grep -m1 'module_layout' out/Module.symvers > dist-modules/module-layout.txt || true
+          find out -name '*.ko' 2>/dev/null | wc -l > dist-modules/module-count.txt
+          sha256sum out/arch/arm64/boot/Image out/Module.symvers out/.config 2>/dev/null > dist-modules/SHA256SUMS || true
+          echo '--- module count ---'; cat dist-modules/module-count.txt
+          echo '--- cs35l41 paths ---'; cat dist-modules/cs35l41-paths.txt 2>/dev/null || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-vendor-modules-logs
+          path: |
+            wrapper-build.log
+            build.log
+            dist-modules/revision
+            dist-modules/module-layout.txt
+            dist-modules/module-paths.txt
+            dist-modules/cs35l41-paths.txt
+            dist-modules/module-count.txt
+            dist-modules/kernel.config
+            dist-modules/SHA256SUMS
+          if-no-files-found: warn
+
+      - name: Upload full module artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-vendor-modules-full
+          path: |
+            dist-modules/**
+            out/**/*.ko
+          if-no-files-found: warn
+
+      - name: Verify module build completeness
+        if: always()
+        run: |
+          set -e
+          test -s out/Module.symvers
+          test -s out/arch/arm64/boot/Image
+          n=$(find out -name '*.ko' 2>/dev/null | wc -l)
+          echo "module count: $n"
+          test "$n" -ge 41
+          test -f out/drivers/staging/qcacld-3.0/wlan.ko
+          test -f out/techpack/audio/asoc/machine_dlkm.ko
+          test -f out/drivers/net/wireless/ath/wil6210/wil6210.ko
+          test -f out/techpack/data/drivers/rmnet/perf/rmnet_perf.ko
+          test -f out/techpack/audio/asoc/codecs/cs35l41/audio_cirrus_cs35l41.ko
