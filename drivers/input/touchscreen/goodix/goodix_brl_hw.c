@@ -1324,8 +1324,9 @@ static void goodix_parse_pen(struct goodix_ts_core *cd,
 		pen_data->coords.p = le16_to_cpup((__le16 *)(coor_data + 6));
 		x_angle = le16_to_cpup((__le16 *)(coor_data + 8));
 		y_angle = le16_to_cpup((__le16 *)(coor_data + 10));
-		pen_data->coords.tilt_x = x_angle / 100;
-		pen_data->coords.tilt_y = y_angle / 100;
+		/* Tilt axes follow the same rotated touch coordinate system. */
+		pen_data->coords.tilt_x = y_angle / 100;
+		pen_data->coords.tilt_y = x_angle / 100;
 	} else {
 		pen_data->coords.status = TS_RELEASE;
 	}

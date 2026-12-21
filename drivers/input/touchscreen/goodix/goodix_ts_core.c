@@ -1259,9 +1259,14 @@ static int goodix_parse_dt_resolution(struct device_node *node,
 		board_data->panel_max_p = GOODIX_PEN_MAX_PRESSURE;
 	}
 
-	board_data->swap_axis = of_property_read_bool(node,
-			"goodix,swap-axis");
-	board_data->x2x = of_property_read_bool(node, "goodix,x2x");
+	/*
+	 * J716F uses a panel driven by two separate halves. Third-party
+	 * systems may replace the stock dtbo and omit the Goodix axis flags,
+	 * which leaves touch rotated. Force the mapping independently of DT,
+	 * matching the Android 11 sm7150 reference commit 83d3b74d64b7.
+	 */
+	board_data->swap_axis = 1u;
+	board_data->x2x = 1u;
 	board_data->y2y = of_property_read_bool(node, "goodix,y2y");
 
 	if (board_data->swap_axis)
