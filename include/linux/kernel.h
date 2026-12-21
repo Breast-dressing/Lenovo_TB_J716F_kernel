@@ -252,6 +252,10 @@ extern void __cant_sleep(const char *file, int line, int preempt_offset);
 # define sched_annotate_sleep() do { } while (0)
 #endif
 
+#ifndef cant_migrate
+# define cant_migrate()		cant_sleep()
+#endif
+
 #define might_sleep_if(cond) do { if (cond) might_sleep(); } while (0)
 
 /**
