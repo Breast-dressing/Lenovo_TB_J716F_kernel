@@ -378,7 +378,7 @@ static bool convert_bpf_extensions(struct sock_filter *fp,
 		BUILD_BUG_ON(sizeof_field(struct net_device, ifindex) != 4);
 		BUILD_BUG_ON(sizeof_field(struct net_device, type) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, dev),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, dev),
 				      BPF_REG_TMP, BPF_REG_CTX,
 				      offsetof(struct sk_buff, dev));
 		/* if (tmp != 0) goto pc + 1 */
@@ -617,7 +617,7 @@ do_pass:
 			 * (headlen) in BPF R9. Since classic BPF is read-only
 			 * on CTX, we only need to cache it once.
 			 */
-			*new_insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, data),
+			*new_insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, data),
 						  BPF_REG_D, BPF_REG_CTX,
 						  offsetof(struct sk_buff, data));
 			*new_insn++ = BPF_LDX_MEM(BPF_W, BPF_REG_H, BPF_REG_CTX,
@@ -6328,7 +6328,7 @@ u32 bpf_tcp_sock_convert_ctx_access(enum bpf_access_type type,
 	do {								\
 		BUILD_BUG_ON(sizeof_field(struct tcp_sock, FIELD) >	\
 			     sizeof_field(struct bpf_tcp_sock, FIELD));	\
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct tcp_sock, FIELD),\
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct tcp_sock, FIELD),\
 				      si->dst_reg, si->src_reg,		\
 				      offsetof(struct tcp_sock, FIELD)); \
 	} while (0)
@@ -6338,7 +6338,7 @@ u32 bpf_tcp_sock_convert_ctx_access(enum bpf_access_type type,
 		BUILD_BUG_ON(sizeof_field(struct inet_connection_sock,	\
 					  FIELD) >			\
 			     sizeof_field(struct bpf_tcp_sock, FIELD));	\
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			\
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			\
 					struct inet_connection_sock,	\
 					FIELD),				\
 				      si->dst_reg, si->src_reg,		\
@@ -6519,7 +6519,7 @@ u32 bpf_xdp_sock_convert_ctx_access(enum bpf_access_type type,
 	do {								\
 		BUILD_BUG_ON(sizeof_field(struct xdp_sock, FIELD) >	\
 			     sizeof_field(struct bpf_xdp_sock, FIELD));	\
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_sock, FIELD),\
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_sock, FIELD),\
 				      si->dst_reg, si->src_reg,		\
 				      offsetof(struct xdp_sock, FIELD)); \
 	} while (0)
@@ -8337,19 +8337,19 @@ static u32 flow_dissector_convert_ctx_access(enum bpf_access_type type,
 
 	switch (si->off) {
 	case offsetof(struct __sk_buff, data):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_flow_dissector, data),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_flow_dissector, data),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_flow_dissector, data));
 		break;
 
 	case offsetof(struct __sk_buff, data_end):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_flow_dissector, data_end),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_flow_dissector, data_end),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_flow_dissector, data_end));
 		break;
 
 	case offsetof(struct __sk_buff, flow_keys):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_flow_dissector, flow_keys),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_flow_dissector, flow_keys),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_flow_dissector, flow_keys));
 		break;
@@ -8363,15 +8363,15 @@ static struct bpf_insn *bpf_convert_shinfo_access(const struct bpf_insn *si,
 {
 	/* si->dst_reg = skb_shinfo(SKB); */
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
-	*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, end),
+	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, end),
 			      BPF_REG_AX, si->src_reg,
 			      offsetof(struct sk_buff, end));
-	*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, head),
+	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, head),
 			      si->dst_reg, si->src_reg,
 			      offsetof(struct sk_buff, head));
 	*insn++ = BPF_ALU64_REG(BPF_ADD, si->dst_reg, BPF_REG_AX);
 #else
-	*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, end),
+	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, end),
 			      si->dst_reg, si->src_reg,
 			      offsetof(struct sk_buff, end));
 #endif
@@ -8424,7 +8424,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct __sk_buff, ifindex):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, dev),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, dev),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, dev));
 		*insn++ = BPF_JMP_IMM(BPF_JEQ, si->dst_reg, 0, 1);
@@ -8528,7 +8528,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct __sk_buff, data):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, data),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, data),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, data));
 		break;
@@ -8585,7 +8585,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct __sk_buff, family):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_family) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_H, si->dst_reg, si->dst_reg,
@@ -8596,7 +8596,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct __sk_buff, remote_ip4):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_daddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8608,7 +8608,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		BUILD_BUG_ON(sizeof_field(struct sock_common,
 					  skc_rcv_saddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8625,7 +8625,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		off = si->off;
 		off -= offsetof(struct __sk_buff, remote_ip6[0]);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8645,7 +8645,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		off = si->off;
 		off -= offsetof(struct __sk_buff, local_ip6[0]);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8660,7 +8660,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct __sk_buff, remote_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_dport) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_H, si->dst_reg, si->dst_reg,
@@ -8675,7 +8675,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct __sk_buff, local_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_num) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		*insn++ = BPF_LDX_MEM(BPF_H, si->dst_reg, si->dst_reg,
@@ -8702,7 +8702,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct __sk_buff, gso_segs):
 		insn = bpf_convert_shinfo_access(si, insn);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct skb_shared_info, gso_segs),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct skb_shared_info, gso_segs),
 				      si->dst_reg, si->dst_reg,
 				      bpf_target_off(struct skb_shared_info,
 						     gso_segs, 2,
@@ -8710,7 +8710,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		break;
 	case offsetof(struct __sk_buff, gso_size):
 		insn = bpf_convert_shinfo_access(si, insn);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct skb_shared_info, gso_size),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct skb_shared_info, gso_size),
 				      si->dst_reg, si->dst_reg,
 				      bpf_target_off(struct skb_shared_info,
 						     gso_size, 2,
@@ -8728,7 +8728,7 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct __sk_buff, sk):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, sk));
 		break;
@@ -8781,7 +8781,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, family):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock_common, skc_family),
+			BPF_FIELD_SIZEOF(struct sock_common, skc_family),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock_common,
 				       skc_family,
@@ -8792,7 +8792,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, type):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock, sk_type),
+			BPF_FIELD_SIZEOF(struct sock, sk_type),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock, sk_type,
 				       sizeof_field(struct sock, sk_type),
@@ -8801,7 +8801,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, protocol):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock, sk_protocol),
+			BPF_FIELD_SIZEOF(struct sock, sk_protocol),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock, sk_protocol,
 				       sizeof_field(struct sock, sk_protocol),
@@ -8863,7 +8863,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, src_port):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock_common, skc_num),
+			BPF_FIELD_SIZEOF(struct sock_common, skc_num),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock_common, skc_num,
 				       sizeof_field(struct sock_common,
@@ -8873,7 +8873,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, dst_port):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock_common, skc_dport),
+			BPF_FIELD_SIZEOF(struct sock_common, skc_dport),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock_common, skc_dport,
 				       sizeof_field(struct sock_common,
@@ -8883,7 +8883,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 
 	case offsetof(struct bpf_sock, state):
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock_common, skc_state),
+			BPF_FIELD_SIZEOF(struct sock_common, skc_state),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock_common, skc_state,
 				       sizeof_field(struct sock_common,
@@ -8893,7 +8893,7 @@ u32 bpf_sock_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock, rx_queue_mapping):
 #ifdef CONFIG_XPS
 		*insn++ = BPF_LDX_MEM(
-			BPF_sizeof_field(struct sock, sk_rx_queue_mapping),
+			BPF_FIELD_SIZEOF(struct sock, sk_rx_queue_mapping),
 			si->dst_reg, si->src_reg,
 			bpf_target_off(struct sock, sk_rx_queue_mapping,
 				       sizeof_field(struct sock,
@@ -8921,7 +8921,7 @@ static u32 tc_cls_act_convert_ctx_access(enum bpf_access_type type,
 
 	switch (si->off) {
 	case offsetof(struct __sk_buff, ifindex):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, dev),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, dev),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_buff, dev));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8945,32 +8945,32 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
 
 	switch (si->off) {
 	case offsetof(struct xdp_md, data):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, data),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, data),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, data));
 		break;
 	case offsetof(struct xdp_md, data_meta):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, data_meta),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, data_meta),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, data_meta));
 		break;
 	case offsetof(struct xdp_md, data_end):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, data_end),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, data_end),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, data_end));
 		break;
 	case offsetof(struct xdp_md, ingress_ifindex):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, rxq),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, rxq),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, rxq));
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_rxq_info, dev),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_rxq_info, dev),
 				      si->dst_reg, si->dst_reg,
 				      offsetof(struct xdp_rxq_info, dev));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
 				      offsetof(struct net_device, ifindex));
 		break;
 	case offsetof(struct xdp_md, rx_queue_index):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, rxq),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, rxq),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, rxq));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -8978,10 +8978,10 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
 					       queue_index));
 		break;
 	case offsetof(struct xdp_md, egress_ifindex):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_buff, txq),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_buff, txq),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct xdp_buff, txq));
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct xdp_txq_info, dev),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct xdp_txq_info, dev),
 				      si->dst_reg, si->dst_reg,
 				      offsetof(struct xdp_txq_info, dev));
 		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
@@ -9004,7 +9004,7 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
  */
 #define SOCK_ADDR_LOAD_NESTED_FIELD_SIZE_OFF(S, NS, F, NF, SIZE, OFF)	       \
 	do {								       \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(S, F), si->dst_reg,     \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(S, F), si->dst_reg,     \
 				      si->src_reg, offsetof(S, F));	       \
 		*insn++ = BPF_LDX_MEM(					       \
 			SIZE, si->dst_reg, si->dst_reg,			       \
@@ -9015,7 +9015,7 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
 
 #define SOCK_ADDR_LOAD_NESTED_FIELD(S, NS, F, NF)			       \
 	SOCK_ADDR_LOAD_NESTED_FIELD_SIZE_OFF(S, NS, F, NF,		       \
-					     BPF_sizeof_field(NS, NF), 0)
+					     BPF_FIELD_SIZEOF(NS, NF), 0)
 
 /* SOCK_ADDR_STORE_NESTED_FIELD_OFF() has semantic similar to
  * SOCK_ADDR_LOAD_NESTED_FIELD_SIZE_OFF() but for store operation.
@@ -9036,7 +9036,7 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
 			--tmp_reg;					       \
 		*insn++ = BPF_STX_MEM(BPF_DW, si->dst_reg, tmp_reg,	       \
 				      offsetof(S, TF));			       \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(S, F), tmp_reg,	       \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(S, F), tmp_reg,	       \
 				      si->dst_reg, offsetof(S, F));	       \
 		*insn++ = BPF_STX_MEM(SIZE, tmp_reg, si->src_reg,	       \
 			bpf_target_off(NS, NF, sizeof_field(NS, NF),	       \
@@ -9060,7 +9060,7 @@ static u32 xdp_convert_ctx_access(enum bpf_access_type type,
 
 #define SOCK_ADDR_LOAD_OR_STORE_NESTED_FIELD(S, NS, F, NF, TF)		       \
 	SOCK_ADDR_LOAD_OR_STORE_NESTED_FIELD_SIZE_OFF(			       \
-		S, NS, F, NF, BPF_sizeof_field(NS, NF), 0, TF)
+		S, NS, F, NF, BPF_FIELD_SIZEOF(NS, NF), 0, TF)
 
 static u32 sock_addr_convert_ctx_access(enum bpf_access_type type,
 					const struct bpf_insn *si,
@@ -9142,7 +9142,7 @@ static u32 sock_addr_convert_ctx_access(enum bpf_access_type type,
 			s6_addr32[0], BPF_SIZE(si->code), off, tmp_reg);
 		break;
 	case offsetof(struct bpf_sock_addr, sk):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_addr_kern, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_addr_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_addr_kern, sk));
 		break;
@@ -9177,7 +9177,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 			fullsock_reg = reg;				      \
 			jmp += 2;					      \
 		}							      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern,     \
 						is_fullsock),		      \
 				      fullsock_reg, si->src_reg,	      \
@@ -9188,11 +9188,11 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
 				      offsetof(struct bpf_sock_ops_kern,      \
 				      temp));				      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern, sk),\
 				      si->dst_reg, si->src_reg,		      \
 				      offsetof(struct bpf_sock_ops_kern, sk));\
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(OBJ,		      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(OBJ,		      \
 						       OBJ_FIELD),	      \
 				      si->dst_reg, si->dst_reg,		      \
 				      offsetof(OBJ, OBJ_FIELD));	      \
@@ -9218,7 +9218,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 			fullsock_reg = reg;				      \
 			jmp += 2;					      \
 		}							      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern,     \
 						is_fullsock),		      \
 				      fullsock_reg, si->src_reg,	      \
@@ -9229,7 +9229,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
 				      offsetof(struct bpf_sock_ops_kern,      \
 				      temp));				      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern, sk),\
 				      si->dst_reg, si->src_reg,		      \
 				      offsetof(struct bpf_sock_ops_kern, sk));\
@@ -9265,18 +9265,18 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		*insn++ = BPF_STX_MEM(BPF_DW, si->dst_reg, reg,		      \
 				      offsetof(struct bpf_sock_ops_kern,      \
 					       temp));			      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern,     \
 						is_fullsock),		      \
 				      reg, si->dst_reg,			      \
 				      offsetof(struct bpf_sock_ops_kern,      \
 					       is_fullsock));		      \
 		*insn++ = BPF_JMP_IMM(BPF_JEQ, reg, 0, 2);		      \
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern, sk),\
 				      reg, si->dst_reg,			      \
 				      offsetof(struct bpf_sock_ops_kern, sk));\
-		*insn++ = BPF_STX_MEM(BPF_sizeof_field(OBJ, OBJ_FIELD),	      \
+		*insn++ = BPF_STX_MEM(BPF_FIELD_SIZEOF(OBJ, OBJ_FIELD),	      \
 				      reg, si->src_reg,			      \
 				      offsetof(OBJ, OBJ_FIELD));	      \
 		*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->dst_reg,		      \
@@ -9297,7 +9297,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 
 	switch (si->off) {
 	case offsetof(struct bpf_sock_ops, op):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_ops_kern,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
 						       op),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, op));
@@ -9323,7 +9323,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock_ops, family):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_family) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 					      struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9334,7 +9334,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock_ops, remote_ip4):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_daddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9346,7 +9346,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		BUILD_BUG_ON(sizeof_field(struct sock_common,
 					  skc_rcv_saddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 					      struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9363,7 +9363,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 
 		off = si->off;
 		off -= offsetof(struct bpf_sock_ops, remote_ip6[0]);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9384,7 +9384,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 
 		off = si->off;
 		off -= offsetof(struct bpf_sock_ops, local_ip6[0]);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9400,7 +9400,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock_ops, remote_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_dport) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9414,7 +9414,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock_ops, local_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_num) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9423,7 +9423,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct bpf_sock_ops, is_fullsock):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern,
 						is_fullsock),
 				      si->dst_reg, si->src_reg,
@@ -9434,7 +9434,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct bpf_sock_ops, state):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_state) != 1);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9448,7 +9448,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		BUILD_BUG_ON(sizeof(struct minmax) <
 			     sizeof(struct minmax_sample));
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct bpf_sock_ops_kern, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern, sk));
@@ -9533,31 +9533,31 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		SOCK_OPS_GET_SK();
 		break;
 	case offsetof(struct bpf_sock_ops, skb_data_end):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_ops_kern,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
 						       skb_data_end),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern,
 					       skb_data_end));
 		break;
 	case offsetof(struct bpf_sock_ops, skb_data):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_ops_kern,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
 						       skb),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern,
 					       skb));
 		*insn++ = BPF_JMP_IMM(BPF_JEQ, si->dst_reg, 0, 1);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, data),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, data),
 				      si->dst_reg, si->dst_reg,
 				      offsetof(struct sk_buff, data));
 		break;
 	case offsetof(struct bpf_sock_ops, skb_len):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_ops_kern,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
 						       skb),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern,
 					       skb));
 		*insn++ = BPF_JMP_IMM(BPF_JEQ, si->dst_reg, 0, 1);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_buff, len),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, len),
 				      si->dst_reg, si->dst_reg,
 				      offsetof(struct sk_buff, len));
 		break;
@@ -9565,13 +9565,13 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		off = offsetof(struct sk_buff, cb);
 		off += offsetof(struct tcp_skb_cb, tcp_flags);
 		*target_size = sizeof_field(struct tcp_skb_cb, tcp_flags);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct bpf_sock_ops_kern,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
 						       skb),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct bpf_sock_ops_kern,
 					       skb));
 		*insn++ = BPF_JMP_IMM(BPF_JEQ, si->dst_reg, 0, 1);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct tcp_skb_cb,
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct tcp_skb_cb,
 						       tcp_flags),
 				      si->dst_reg, si->dst_reg, off);
 		break;
@@ -9640,19 +9640,19 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 
 	switch (si->off) {
 	case offsetof(struct sk_msg_md, data):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_msg, data),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_msg, data),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, data));
 		break;
 	case offsetof(struct sk_msg_md, data_end):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_msg, data_end),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_msg, data_end),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, data_end));
 		break;
 	case offsetof(struct sk_msg_md, family):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_family) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 					      struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9663,7 +9663,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct sk_msg_md, remote_ip4):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_daddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9675,7 +9675,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 		BUILD_BUG_ON(sizeof_field(struct sock_common,
 					  skc_rcv_saddr) != 4);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 					      struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9692,7 +9692,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 
 		off = si->off;
 		off -= offsetof(struct sk_msg_md, remote_ip6[0]);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9713,7 +9713,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 
 		off = si->off;
 		off -= offsetof(struct sk_msg_md, local_ip6[0]);
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9729,7 +9729,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct sk_msg_md, remote_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_dport) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9743,7 +9743,7 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 	case offsetof(struct sk_msg_md, local_port):
 		BUILD_BUG_ON(sizeof_field(struct sock_common, skc_num) != 2);
 
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
 						struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
@@ -9752,13 +9752,13 @@ static u32 sk_msg_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct sk_msg_md, size):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_msg_sg, size),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_msg_sg, size),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg_sg, size));
 		break;
 
 	case offsetof(struct sk_msg_md, sk):
-		*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_msg, sk),
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_msg, sk),
 				      si->dst_reg, si->src_reg,
 				      offsetof(struct sk_msg, sk));
 		break;
@@ -10156,7 +10156,7 @@ sk_reuseport_is_valid_access(int off, int size,
 }
 
 #define SK_REUSEPORT_LOAD_FIELD(F) ({					\
-	*insn++ = BPF_LDX_MEM(BPF_sizeof_field(struct sk_reuseport_kern, F), \
+	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_reuseport_kern, F), \
 			      si->dst_reg, si->src_reg,			\
 			      bpf_target_off(struct sk_reuseport_kern, F, \
 					     sizeof_field(struct sk_reuseport_kern, F), \
