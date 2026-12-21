@@ -625,4 +625,16 @@ lockdep_rcu_suspicious(const char *file, const int line, const char *s)
 }
 #endif
 
+
+/* Compatibility stubs for the 5.15-bpf BPF lockdep key registration API. */
+static inline void lockdep_register_key(struct lock_class_key *key)
+{
+	(void)key;
+}
+
+static inline void lockdep_unregister_key(struct lock_class_key *key)
+{
+	(void)key;
+}
+
 #endif /* __LINUX_LOCKDEP_H */
