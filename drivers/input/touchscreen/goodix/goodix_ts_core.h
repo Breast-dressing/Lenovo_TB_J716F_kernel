@@ -27,6 +27,14 @@
 
 #define GOODIX_CORE_DRIVER_NAME			"goodix_ts"
 #define GOODIX_PEN_DRIVER_NAME			"goodix_ts,pen"
+/*
+ * Input names intentionally differ from the platform driver name.
+ * J716F third-party ROMs ship goodix_ts.idc/goodix_ts_pen.idc that assume
+ * a raw-coordinate driver; this boot applies the stock axis mapping itself,
+ * so letting those IDCs match would rotate touch and pen a second time.
+ */
+#define GOODIX_CORE_INPUT_NAME			"goodix_ts_j716f"
+#define GOODIX_PEN_INPUT_NAME			"goodix_ts_j716f_pen"
 #define GOODIX_DRIVER_VERSION			"v1.2.2"
 #define GOODIX_MAX_TOUCH				10
 #define GOODIX_PEN_MAX_PRESSURE			4096
