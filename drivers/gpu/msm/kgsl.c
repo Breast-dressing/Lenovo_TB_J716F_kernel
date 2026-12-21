@@ -12,6 +12,7 @@
 #include <linux/io.h>
 #include <linux/ion.h>
 #include <linux/mman.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/msm-bus.h>
 #include <linux/of.h>
