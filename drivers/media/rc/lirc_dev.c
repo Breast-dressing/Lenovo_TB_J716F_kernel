@@ -25,11 +25,18 @@
 #include <linux/poll.h>
 #include <linux/sched.h>
 #include <linux/wait.h>
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8937)
+#include <xiaomi-msm8937/mach.h>
+#endif
 
 #include "rc-core-priv.h"
 #include <uapi/linux/lirc.h>
 
-#define LIRCBUF_SIZE	1024
+#define LIRCBUF_SIZE_DEFAULT_VALUE 256
+static int lircbuf_size = LIRCBUF_SIZE_DEFAULT_VALUE;
+#define LIRCBUF_SIZE lircbuf_size
+
+static bool is_xiaomi_lirc = false;
 
 static dev_t lirc_base_dev;
 
@@ -343,16 +350,19 @@ static ssize_t ir_lirc_transmit_ir(struct file *file, const char __user *buf,
 		}
 	}
 
-	for (i = 0; i < count; i++) {
-		if (txbuf[i] > IR_MAX_DURATION / 1000 - duration || !txbuf[i]) {
-			ret = -EINVAL;
-			goto out_kfree;
-		}
+	if (!is_xiaomi_lirc) {
+		for (i = 0; i < count; i++) {
+			if (txbuf[i] > IR_MAX_DURATION / 1000 - duration || !txbuf[i]) {
+				ret = -EINVAL;
+				goto out_kfree;
+			}
 
-		duration += txbuf[i];
+			duration += txbuf[i];
+		}
 	}
 
-	start = ktime_get();
+	if (!is_xiaomi_lirc)
+		start = ktime_get();
 
 	ret = dev->tx_ir(dev, txbuf, count);
 	if (ret < 0)
@@ -367,11 +377,13 @@ static ssize_t ir_lirc_transmit_ir(struct file *file, const char __user *buf,
 	 * wait for the actual IR signal to be transmitted before
 	 * returning.
 	 */
-	towait = ktime_us_delta(ktime_add_us(start, duration),
-				ktime_get());
-	if (towait > 0) {
-		set_current_state(TASK_INTERRUPTIBLE);
-		schedule_timeout(usecs_to_jiffies(towait));
+	if (!is_xiaomi_lirc) {
+		towait = ktime_us_delta(ktime_add_us(start, duration),
+					ktime_get());
+		if (towait > 0) {
+			set_current_state(TASK_INTERRUPTIBLE);
+			schedule_timeout(usecs_to_jiffies(towait));
+		}
 	}
 
 	return n;
@@ -734,9 +746,7 @@ static const struct file_operations lirc_fops = {
 	.owner		= THIS_MODULE,
 	.write		= ir_lirc_transmit_ir,
 	.unlocked_ioctl	= ir_lirc_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl	= ir_lirc_ioctl,
-#endif
+	.compat_ioctl	= compat_ptr_ioctl,
 	.read		= ir_lirc_read,
 	.poll		= ir_lirc_poll,
 	.open		= ir_lirc_open,
@@ -756,7 +766,7 @@ int ir_lirc_register(struct rc_dev *dev)
 	const char *rx_type, *tx_type;
 	int err, minor;
 
-	minor = ida_simple_get(&lirc_ida, 0, RC_DEV_MAX, GFP_KERNEL);
+	minor = ida_alloc_max(&lirc_ida, RC_DEV_MAX - 1, GFP_KERNEL);
 	if (minor < 0)
 		return minor;
 
@@ -772,11 +782,11 @@ int ir_lirc_register(struct rc_dev *dev)
 
 	cdev_init(&dev->lirc_cdev, &lirc_fops);
 
+	get_device(&dev->dev);
+
 	err = cdev_device_add(&dev->lirc_cdev, &dev->lirc_dev);
 	if (err)
-		goto out_ida;
-
-	get_device(&dev->dev);
+		goto out_put_device;
 
 	switch (dev->driver_type) {
 	case RC_DRIVER_SCANCODE:
@@ -800,8 +810,9 @@ int ir_lirc_register(struct rc_dev *dev)
 
 	return 0;
 
-out_ida:
-	ida_simple_remove(&lirc_ida, minor);
+out_put_device:
+	put_device(&dev->lirc_dev);
+	ida_free(&lirc_ida, minor);
 	return err;
 }
 
@@ -819,12 +830,20 @@ void ir_lirc_unregister(struct rc_dev *dev)
 	spin_unlock_irqrestore(&dev->lirc_fh_lock, flags);
 
 	cdev_device_del(&dev->lirc_cdev, &dev->lirc_dev);
-	ida_simple_remove(&lirc_ida, MINOR(dev->lirc_dev.devt));
+	ida_free(&lirc_ida, MINOR(dev->lirc_dev.devt));
 }
 
 int __init lirc_dev_init(void)
 {
 	int retval;
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8937)
+	if (xiaomi_msm8937_mach_get() == XIAOMI_MSM8937_MACH_PRADA ||
+		xiaomi_msm8937_mach_get_family() == XIAOMI_MSM8937_MACH_FAMILY_ULYSSE) {
+		is_xiaomi_lirc = true;
+		lircbuf_size = 1024;
+	}
+#endif
 
 	lirc_class = class_create(THIS_MODULE, "lirc");
 	if (IS_ERR(lirc_class)) {
