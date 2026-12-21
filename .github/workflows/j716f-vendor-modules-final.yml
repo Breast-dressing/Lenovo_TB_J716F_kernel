@@ -1,6 +1,8 @@
 name: J716F final vendor modules
 
 on:
+  push:
+    branches: [vendor-modules-build-20261222]
   workflow_dispatch:
 
 permissions:
