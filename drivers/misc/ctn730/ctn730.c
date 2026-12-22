@@ -22,11 +22,8 @@
 #include <linux/regulator/consumer.h>
 #include <linux/of.h>
 #include <linux/firmware.h>
-
-#ifdef CONFIG_DRM
-#include <drm/drm_panel.h>
-struct drm_panel *ctn730_panel;
-#endif
+#include <linux/vmalloc.h>
+#include <linux/fb.h>
 
 #include <linux/bitops.h>
 
@@ -1507,12 +1504,7 @@ static int ctn730_parse_dt(struct device *dev,
 							struct ctn730_dev *ctn730_dev)
 {
 	struct device_node *node = NULL;
-	struct device_node *node_f = NULL;
-	struct drm_panel *panel = NULL;
-	u32 flags;
 	int val;
-	int i;
-	int count;
 	
 	if(dev == NULL){
 		ctn730_err("no dev\n");
@@ -1524,7 +1516,7 @@ static int ctn730_parse_dt(struct device *dev,
 		return -ENODEV;
 	}
 	
-	val = of_get_named_gpio_flags(node, "rst-gpios", 0, &flags);
+	val = of_get_named_gpio(node, "rst-gpios", 0);
 	if (val >= 0) {
 		ctn730_dev->rst_gpio = val;
 	}
@@ -1533,7 +1525,7 @@ static int ctn730_parse_dt(struct device *dev,
 		return val;
 	}
 	
-	val = of_get_named_gpio_flags(node, "enable-gpios", 0, &flags);
+	val = of_get_named_gpio(node, "enable-gpios", 0);
 	if (val >= 0) {
 		ctn730_dev->ven_gpio = val;
 	}
@@ -1542,7 +1534,7 @@ static int ctn730_parse_dt(struct device *dev,
 		return val;
 	}
 
-	val = of_get_named_gpio_flags(node, "interrupt-gpios", 0, &flags);
+	val = of_get_named_gpio(node, "interrupt-gpios", 0);
 	if (val >= 0) {
 		ctn730_dev->irq_gpio = val;
 	}
@@ -1551,25 +1543,7 @@ static int ctn730_parse_dt(struct device *dev,
 		return val;
 	}
 
-	count = of_count_phandle_with_args(node, "panel", NULL);
-	
-	ctn730_err("panel count:%d \n", count);
-	if (count <= 0)
-		return 0;
-
-	for (i = 0; i < count; i++) {
-		node_f = of_parse_phandle(node, "panel", i);
-		panel = of_drm_find_panel(node_f);
-		of_node_put(node_f);
-
-		if (!IS_ERR(panel)) { 
-			ctn730_err("find panel\n");
-			ctn730_panel = panel;
-			return 0; 
-		}
-	}
-
-	return -EPROBE_DEFER; 
+	return 0;
 }
 
 static ssize_t enable_store(struct device *dev,
@@ -1945,7 +1919,7 @@ static struct device_attribute * ctn730_attrs[] = {
 	NULL
 };
 
-static int ctn730_uevent(struct device *dev, struct kobj_uevent_env *env)
+static int ctn730_uevent(const struct device *dev, struct kobj_uevent_env *env)
 {
 	int ret;
 	int i;
@@ -1998,14 +1972,15 @@ static int ctn730_uevent(struct device *dev, struct kobj_uevent_env *env)
 	.uevent = ctn730_uevent,
 };
 
-#if defined (CONFIG_DRM)
+#if defined (CONFIG_FB)
 
 int ctn730_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct ctn730_dev *ctn730_dev = container_of(self,
 			struct ctn730_dev, drm_notifier);
 
-	struct drm_panel_notifier *notifier_data = data;
+	struct fb_event *fb_event = data;
+	int *blank;
 
 	if(ctn730_dev == NULL){
 		ctn730_err("no ctn730_dev\n");
@@ -2015,41 +1990,32 @@ int ctn730_drm_notifier_callback(struct notifier_block *self, unsigned long even
 		ctn730_err("no data\n");
 		return -ENODATA;
 	}
-	if(notifier_data){
-		int *blank = notifier_data->data;
-		//ctn730_err("event:%d,blank:%d\n",event,*blank);
-
-		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_POWERDOWN){
-				mutex_lock(&ctn730_dev->report_info_mutex);
-				ctn730_dev->need_report_info = 0;
-				mutex_unlock(&ctn730_dev->report_info_mutex);
-				ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
-				
-				if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
-					ctn730_dev->status = need_to_host_ctrl_disable_send_charging_info;
-					schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
-				}
-				else{
-					ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
-				}
-			}
+	if (event != FB_EVENT_BLANK || !fb_event || !fb_event->data)
+		return 0;
+	blank = fb_event->data;
+	if (*blank == FB_BLANK_POWERDOWN) {
+		mutex_lock(&ctn730_dev->report_info_mutex);
+		ctn730_dev->need_report_info = 0;
+		mutex_unlock(&ctn730_dev->report_info_mutex);
+		ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
+		if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
+			ctn730_dev->status = need_to_host_ctrl_disable_send_charging_info;
+			schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
 		}
-         	if (event == DRM_PANEL_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_UNBLANK){
-				mutex_lock(&ctn730_dev->report_info_mutex);
-				ctn730_dev->need_report_info = 1;
-				mutex_unlock(&ctn730_dev->report_info_mutex);
-				ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
-				if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
-					ctn730_dev->status = need_to_host_ctrl_enable_send_charging_info;
-					schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
-				}
-				else{
-					ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
-				}
-
-			}
+		else{
+			ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
+		}
+	} else if (*blank == FB_BLANK_UNBLANK) {
+		mutex_lock(&ctn730_dev->report_info_mutex);
+		ctn730_dev->need_report_info = 1;
+		mutex_unlock(&ctn730_dev->report_info_mutex);
+		ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
+		if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
+			ctn730_dev->status = need_to_host_ctrl_enable_send_charging_info;
+			schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
+		}
+		else{
+			ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
 		}
 	}
      return 0;
@@ -2060,8 +2026,7 @@ int ctn730_drm_notifier_callback(struct notifier_block *self, unsigned long even
  * ctn730_probe
  */
 
-static int ctn730_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int ctn730_probe(struct i2c_client *client)
 
 {
 	int ret;
@@ -2146,12 +2111,10 @@ static int ctn730_probe(struct i2c_client *client,
 		device_create_file(ctn730_dev->ctn730_device.this_device,ctn730_attrs[i]);
 	}
 	ctn730_dev->dev = ctn730_dev->ctn730_device.this_device;
-#ifdef CONFIG_DRM
+#ifdef CONFIG_FB
 	ctn730_dev->drm_notifier.notifier_call = ctn730_drm_notifier_callback;
-	if(ctn730_panel == NULL)
-		ctn730_err("drm panel is  NULL\n");
-        else if(drm_panel_notifier_register(ctn730_panel, &ctn730_dev->drm_notifier)) 
-		ctn730_err("Unable to register ctn730_drm_notifier\n");
+	if (fb_register_client(&ctn730_dev->drm_notifier))
+		ctn730_err("Unable to register ctn730_fb_notifier\n");
 #endif
 	device_init_wakeup(ctn730_dev->ctn730_device.this_device, 1);
 	device_wakeup_enable(ctn730_dev->ctn730_device.this_device);
@@ -2201,6 +2164,9 @@ static void ctn730_remove(struct i2c_client *client)
 	pr_info("ctn730_remove:%s\n", __func__);
 
 	ctn730_dev = i2c_get_clientdata(client);
+#ifdef CONFIG_FB
+	fb_unregister_client(&ctn730_dev->drm_notifier);
+#endif
 	free_irq(ctn730_dev->irq, ctn730_dev);
 	misc_deregister(&ctn730_dev->ctn730_device);
 	gpio_free(ctn730_dev->irq_gpio);
