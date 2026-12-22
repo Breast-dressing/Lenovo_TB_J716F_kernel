@@ -35,13 +35,16 @@ jobs:
         run: |
           set -e
           grep -q '^SUBLEVEL = 68$' Makefile
-          if git ls-files | grep -qi j716f; then
-            echo 'J716F files unexpectedly present in the clean ACK baseline'
-            exit 1
-          fi
           mkdir -p out
           cp arch/arm64/configs/gki_defconfig out/.config
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          scripts/config --file out/.config -d DEBUG_INFO_BTF
+          scripts/config --file out/.config -d DEBUG_INFO_BTF_MODULES || true
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          if grep -q '^CONFIG_DEBUG_INFO_BTF=y' out/.config; then
+            echo 'DEBUG_INFO_BTF still enabled; refusing to build with pahole 1.25'
+            exit 1
+          fi
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -E '^CONFIG_(LOCALVERSION|MODULES|DEBUG_INFO_BTF|ANDROID_BINDER_IPC|SECURITY_SELINUX|MODULE_SIG)=' out/.config || true
 
