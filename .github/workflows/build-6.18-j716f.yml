@@ -1,0 +1,108 @@
+name: Build J716F clean ACK 6.18.68 port
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - j716f-6.18.68-ack
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev libdw-dev libdwarf-dev \
+            dwarves cpio kmod lz4 zstd device-tree-compiler python3 \
+            clang lld llvm gcc-aarch64-linux-gnu
+          echo "nproc=$(nproc)"
+          clang --version | head -n1
+          ld.lld --version | head -n1
+          pahole --version
+
+      - name: Configure J716F 6.18.68
+        run: |
+          set -e
+          grep -q '^SUBLEVEL = 68$' Makefile
+          mkdir -p out
+          cp arch/arm64/configs/j716f_defconfig out/.config
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          scripts/config --file out/.config -d DEBUG_INFO_BTF
+          scripts/config --file out/.config -d DEBUG_INFO_BTF_MODULES || true
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -q '^CONFIG_CMDLINE="cgroup_disable=pressure"$' out/.config
+          grep -q '^CONFIG_CMDLINE_EXTEND=y$' out/.config
+          grep -q '^CONFIG_LSM=.*selinux' out/.config
+          grep -q '^CONFIG_SECURITY_SELINUX=y$' out/.config
+          grep -q '^CONFIG_QCOM_SPMI_ADC5=y$' out/.config
+          grep -q '^CONFIG_QCOM_Q6V5_PAS=y$' out/.config
+          grep -q '^CONFIG_QCOM_TSENS=y$' out/.config
+          grep -q '^CONFIG_ATH11K=y$' out/.config
+          grep -q '^CONFIG_ATH11K_PCI=y$' out/.config
+          grep -q '^CONFIG_INIT_STACK_NONE=y$' out/.config
+          grep -q '^CONFIG_DEBUG_INFO=y$' out/.config
+          if grep -q '^CONFIG_PANIC_ON_OOPS=y$' out/.config; then
+            echo 'PANIC_ON_OOPS unexpectedly enabled'
+            exit 1
+          fi
+          if grep -q '^CONFIG_MODULE_SIG=y$' out/.config; then
+            echo 'MODULE_SIG unexpectedly enabled'
+            exit 1
+          fi
+          if grep -q '^CONFIG_QCOM_PMIC_GLINK=' out/.config; then
+            echo 'QCOM_PMIC_GLINK unexpectedly enabled'
+            exit 1
+          fi
+          if grep -q '^CONFIG_DEBUG_INFO_BTF=y$' out/.config; then
+            echo 'DEBUG_INFO_BTF unexpectedly enabled'
+            exit 1
+          fi
+          grep -E '^CONFIG_(LOCALVERSION|CMDLINE|CMDLINE_EXTEND|LSM|DEFAULT_SECURITY_SELINUX|SECURITY_SELINUX|QCOM_SPMI_ADC5|QCOM_Q6V5_PAS|QCOM_TSENS|QCOM_PMIC_GLINK|ATH11K|ATH11K_PCI|PANIC_ON_OOPS|MODULE_SIG|INIT_STACK_NONE|DEBUG_INFO|DEBUG_INFO_BTF)=' out/.config || true
+
+      - name: Build Image, J716F DTB and modules
+        run: |
+          set -e
+          jobs=$(nproc)
+          [ "$jobs" -gt 4 ] && jobs=4
+          echo "using -j$jobs"
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            -j"$jobs" Image modules qcom/sm8250-lenovo-j716f.dtb
+
+      - name: Collect J716F artifacts
+        run: |
+          set -e
+          cp out/arch/arm64/boot/Image out/Image
+          cp out/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
+          cp out/.config out/j716f_defconfig.used
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner=$(uname -srm)"
+            echo "clang=$(clang --version | head -n1)"
+            echo "kernel_release=$(cat out/include/config/kernel.release)"
+            echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            sha256sum out/Image out/sm8250-lenovo-j716f.dtb out/j716f_defconfig.used
+          } | tee out/BUILD-INFO.txt
+          ls -lh out/Image out/sm8250-lenovo-j716f.dtb
+
+      - name: Upload J716F artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-6.18.68-ack-port
+          path: |
+            out/Image
+            out/sm8250-lenovo-j716f.dtb
+            out/j716f_defconfig.used
+            out/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30

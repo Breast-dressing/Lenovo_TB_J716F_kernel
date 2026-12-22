@@ -2,9 +2,6 @@ name: Build clean AOSP ACK 6.18.68 baseline
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - j716f-6.18.68-ack
 
 permissions:
   contents: read
