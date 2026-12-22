@@ -38,7 +38,7 @@ TARGETS = (
     "/bin/init.qcom.post_boot.sh",
     "/bin/init.qcom.sh",
     "/bin/init.qti.media.sh",
-    "/ueventd.rc",
+    "/etc/ueventd.rc",
     "/etc/mmigroup/factoryInterfaceConfig.json",
     "/etc/selinux/vendor_file_contexts",
     "/etc/selinux/vendor_sepolicy.cil",
