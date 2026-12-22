@@ -421,6 +421,8 @@ EXPORT_SYMBOL_GPL(of_irq_parse_one);
 int of_irq_to_resource(struct device_node *dev, int index, struct resource *r)
 {
 	int irq = of_irq_get(dev, index);
+	u32 trigger_type;
+	struct of_phandle_args oirq;
 
 	if (irq < 0)
 		return irq;
@@ -438,8 +440,17 @@ int of_irq_to_resource(struct device_node *dev, int index, struct resource *r)
 		of_property_read_string_index(dev, "interrupt-names", index,
 					      &name);
 
+		trigger_type = irqd_get_trigger_type(irq_get_irq_data(irq));
+		if (!of_irq_parse_one(dev, index, &oirq)) {
+			if (!trigger_type &&
+			    of_device_is_compatible(oirq.np, "arm,gic-v3"))
+				pr_err("IRQ TYPE should not be NONE for %s\n",
+				       dev->full_name);
+			of_node_put(oirq.np);
+		}
+
 		*r = DEFINE_RES_IRQ_NAMED(irq, name ?: of_node_full_name(dev));
-		r->flags |= irq_get_trigger_type(irq);
+		r->flags |= trigger_type;
 	}
 
 	return irq;
@@ -793,9 +804,19 @@ struct irq_domain *of_msi_get_domain(struct device *dev,
 				     const struct device_node *np,
 				     enum irq_domain_bus_token token)
 {
+	struct device_node *msi_np;
 	struct of_phandle_iterator it;
 	struct irq_domain *d;
 	int err;
+
+	/* J716F: the stock DTB has a simple msi-parent without #msi-cells. */
+	msi_np = of_parse_phandle(np, "msi-parent", 0);
+	if (msi_np && !of_property_read_bool(msi_np, "#msi-cells")) {
+		d = irq_find_matching_host(msi_np, token);
+		of_node_put(msi_np);
+		return d;
+	}
+	of_node_put(msi_np);
 
 	of_for_each_phandle(&it, err, np, "msi-parent", "#msi-cells", 0) {
 		d = irq_find_matching_host(it.node, token);
