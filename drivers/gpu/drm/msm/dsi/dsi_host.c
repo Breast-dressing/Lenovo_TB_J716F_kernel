@@ -2251,6 +2251,7 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+	int ret;
 
 	/* TODO: make sure dsi_cmd_mdp is idle.
 	 * Since DSI6G v1.2.0, we can set DSI_TRIG_CTRL.BLOCK_DMA_WITHIN_FRAME
@@ -2262,9 +2263,24 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 	 * mdss interrupt is generated in mdp core clock domain
 	 * mdp clock need to be enabled to receive dsi interrupt
 	 */
-	pm_runtime_get_sync(&msm_host->pdev->dev);
-	cfg_hnd->ops->link_clk_set_rate(msm_host);
-	cfg_hnd->ops->link_clk_enable(msm_host);
+	ret = pm_runtime_get_sync(&msm_host->pdev->dev);
+	if (ret < 0) {
+		pm_runtime_put_noidle(&msm_host->pdev->dev);
+		pr_err("J716F_DSIXFER pm_runtime_get_sync failed: %d\n", ret);
+		return ret;
+	}
+
+	ret = cfg_hnd->ops->link_clk_set_rate(msm_host);
+	if (ret) {
+		pr_err("J716F_DSIXFER link_clk_set_rate failed: %d\n", ret);
+		goto err_pm_put;
+	}
+
+	ret = cfg_hnd->ops->link_clk_enable(msm_host);
+	if (ret) {
+		pr_err("J716F_DSIXFER link_clk_enable failed: %d\n", ret);
+		goto err_pm_put;
+	}
 
 	/* TODO: vote for bus bandwidth */
 
@@ -2279,6 +2295,10 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 1);
 
 	return 0;
+
+err_pm_put:
+	pm_runtime_put(&msm_host->pdev->dev);
+	return ret;
 }
 
 void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
