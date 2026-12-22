@@ -660,7 +660,7 @@
 
 	zap-shader {
 		memory-region = <&gpu_mem>;
-		firmware-name = "qcom/sm8250/LENOVO/J716F/a650_zap.mbn";
+		firmware-name = "qcom/sm8250/LENOVO/J716F/a650_zap.mdt";
 	};
 };
 
