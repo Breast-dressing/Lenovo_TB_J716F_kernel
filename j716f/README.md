@@ -1,16 +1,19 @@
-# J716F on Google ACK 6.18
+# J716F on Google ACK 6.18.68
 
-目标：在 `android17-6.18`（Google Android Common Kernel 6.18，Linux 6.18.0-rc6）
-上建立 Lenovo TB-J716F（p11_pro_plus，SM8250-AC）可启动内核，配置面向
-Android 17 用户态（GKI/Android 选项 + J716F 硬件），并生成 boot.img。
+目标：在 `android17-6.18-lts`（Google Android Common Kernel，Linux 6.18.68，
+上游提交 `32ad3c73f`）上建立 Lenovo TB-J716F（p11_pro_plus，SM8250-AC）可启动
+内核，配置面向 Android 17 用户态（GKI/Android 选项 + J716F 硬件），并生成 boot.img。
+
+> 2026-12-22：本分支已从 ACK 6.18.0-rc6 迁移到 ACK 6.18.68，J716F 回移提交已重放。
+> 下面的 r1/r2/r3 记录是 6.18.0-rc6 阶段的历史结果；6.18.68 的结果见“验证状态”。
 
 ## 源码来源
 
 | 内容 | 来源 |
 | --- | --- |
-| 基线 | `aosp-mirror/kernel_common`，分支 `android17-6.18`，提交 `1afe39edbe66c201d26f23f2e3396583238f6842` |
-| 4.19 厂商部分 | 本仓库 4.19.325 `main`（`b98debf71f30`）：J716F 设备树、defconfig、背光/USB/音频补丁，见 `j716f/4.19-vendor/` |
-| 6.18 硬件适配参考 | `wanfanggreat/j716f-mainline-kernel`（Linux 7.3.1 的 J716F 主线移植，75 文件约 6700 行改动） |
+| 基线 | Google `kernel/common`，分支 `android17-6.18-lts`，提交 `32ad3c73f56946fe24e5d5c8a52c197b171d0692`（tag `android17-6.18.68_r00`） |
+| 4.19 厂商部分 | 本仓库 `4.19.325-5.15bpf` 分支（`cb79bc04f`）：J716F 设备树、defconfig、背光/USB/音频补丁，见 `j716f/4.19-vendor/` |
+| 6.18 硬件适配参考 | `wanfanggreat/j716f-mainline-kernel`（Linux 7.3.1 的 J716F 主线移植，仅作硬件/驱动参考） |
 
 4.19 中的 `kona-j716f-v1/v2/v2.1.dts` 是从原厂 boot.img 追加 DTB 反编译得到的
 设备树（Lenovo 未发布），用作硬件描述参考；6.18 使用主线绑定重写的
@@ -188,20 +191,22 @@ python3 j716f/adapt_vendor_618.py vendor.img vendor-6.18.img
 （`ARCH=arm64 LLVM=1`），推送 tag `j716f-6.18-*`（或手动 `workflow_dispatch`）触发：
 
 ```sh
-git tag -a j716f-6.18-r2-build1 -m "J716F 6.18 r2 build"
-git push <remote> refs/tags/j716f-6.18-r2-build1
+git tag -a j716f-6.18.68-build1 -m "J716F 6.18.68 build"
+git push <remote> refs/tags/j716f-6.18.68-build1
 ```
 
-workflow 上传 artifact `j716f-6.18-kernel`（`Image`、`sm8250-lenovo-j716f.dtb`、
+workflow 上传 artifact `j716f-6.18.68-kernel`（`Image`、`sm8250-lenovo-j716f.dtb`、
 `j716f_defconfig.used`、`BUILD-INFO.txt`），并在 tag 构建时创建预发布版本，
 把同样四个文件作为 release asset。原厂 boot 壳/DTBO 属于私有固件，不在 CI 中；
 下载 Image/DTB 后用上面的 `repack_boot_618.py` 在本地打包 boot.img。
 
-r2 已用该 workflow 构建成功（tag `j716f-6.18-r2-build1`，run 50595701594），
-产物另由 `publish-6.18-artifacts.yml` 镜像到 `artifacts/6.18-r2-build1` 分支
-（`Image.gz` 等），供 SSH git 稳定拉取。
+> 旧 6.18.0-rc6 分支的 r2 构建产物曾镜像到 `artifacts/6.18-r2-build1` 分支；
+> `publish-6.18-artifacts.yml` 未带入 6.18.68 分支。
 
 ## 验证状态
+
+> 以下 r2/r3 记录来自旧仓库的 6.18.0-rc6 分支，仅作启动链历史参考；
+> 6.18.68 分支的构建/验证结果将在本节末尾追加。
 
 - 首版 boot.img（2026-12-20 08:24 本地构建）刷机后直接回 fastboot，确认是 boot 头
   `dtb_size` 未更新并缺少主线 no-op DTBO；r2 修正后仍直接回 fastboot。

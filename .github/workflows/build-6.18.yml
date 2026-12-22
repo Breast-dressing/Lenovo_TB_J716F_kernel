@@ -1,4 +1,4 @@
-name: Build J716F 6.18 kernel
+name: Build J716F 6.18.68 kernel
 
 on:
   workflow_dispatch:
@@ -30,9 +30,10 @@ jobs:
           clang --version | head -n1
           ld.lld --version | head -n1
 
-      - name: Configure J716F 6.18
+      - name: Configure J716F 6.18.68
         run: |
           set -e
+          grep -q '^SUBLEVEL = 68$' Makefile
           mkdir -p out
           cp arch/arm64/configs/j716f_defconfig out/.config
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
@@ -70,7 +71,7 @@ jobs:
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
         with:
-          name: j716f-6.18-kernel
+          name: j716f-6.18.68-kernel
           path: |
             out/Image
             out/sm8250-lenovo-j716f.dtb
@@ -92,7 +93,7 @@ jobs:
           else
             gh release create "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
               out/j716f_defconfig.used out/BUILD-INFO.txt \
-              --title "J716F 6.18 kernel $tag" \
-              --notes "GitHub Actions build of $GITHUB_SHA. Kernel Image and J716F DTB only; the proprietary stock boot shell and DTBO are combined locally into boot.img." \
+              --title "J716F 6.18.68 kernel $tag" \
+              --notes "GitHub Actions build of $GITHUB_SHA on AOSP ACK android17-6.18-lts Linux 6.18.68. Kernel Image and J716F DTB only; the proprietary stock boot shell and DTBO are combined locally into boot.img." \
               --prerelease --verify-tag
           fi
