@@ -29,7 +29,7 @@ struct qcom_boot_log {
 static ssize_t qcom_boot_log_read(struct file *file, char __user *buf,
 				  size_t count, loff_t *ppos)
 {
-	struct qcom_boot_log *bl = PDE_DATA(file_inode(file));
+	struct qcom_boot_log *bl = pde_data(file_inode(file));
 	size_t left;
 
 	if (*ppos >= bl->size)
@@ -90,7 +90,7 @@ static int qcom_boot_log_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, bl);
 	dev_info(dev, "boot log at %pa size %zu, second offset 0x%x\n",
-		 &rmem->base, rmem->size, bl->second_log_offset);
+		 &rmem->base, (size_t)rmem->size, bl->second_log_offset);
 	return 0;
 }
 
