@@ -188,7 +188,7 @@ python3 j716f/adapt_vendor_618.py vendor.img vendor-6.18.img
 ### GitHub Actions（云端构建）
 
 `.github/workflows/build-6.18.yml` 在 `ubuntu-24.04` 上用 clang/LLD 18 交叉构建
-（`ARCH=arm64 LLVM=1`），推送 tag `j716f-6.18-*`（或手动 `workflow_dispatch`）触发：
+（`ARCH=arm64 LLVM=1`），推送 tag `j716f-6.18*`（或手动 `workflow_dispatch`）触发：
 
 ```sh
 git tag -a j716f-6.18.68-build1 -m "J716F 6.18.68 build"

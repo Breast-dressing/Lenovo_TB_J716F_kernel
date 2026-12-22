@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - 'j716f-6.18-*'
+      - 'j716f-6.18*'
 
 permissions:
   contents: write
