@@ -58,6 +58,7 @@
 		 * stays dark even though simple-framebuffer probes.
 		 */
 		stdout-path = "framebuffer0";
+		bootlog_mem = "/reserved-memory/boot_log_region@0";
 
 		/*
 		 * The label must be framebuffer0: stdout-path above is resolved as
@@ -139,16 +140,29 @@
 			no-map;
 		};
 
+		boot_log_region: boot_log_region@0 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0xb0000000 0x0 0x80000>;
+		};
+
 		/* Persistent console, so a hang during boot can be read back
 		 * from /sys/fs/pstore on the next successful boot. */
-		ramoops: ramoops@b0000000 {
+		ramoops: ramoops@9f000000 {
 			compatible = "ramoops";
-			reg = <0x0 0xb0000000 0x0 0x100000>;
+			reg = <0x0 0x9f000000 0x0 0x100000>;
 
 			record-size = <0x20000>;
 			console-size = <0x40000>;
 			pmsg-size = <0x20000>;
 		};
+	};
+
+	boot_log_drv {
+		compatible = "debug,bootlog";
+		linux,contiguous-region = <&boot_log_region>;
+		second_log_offset = <0x40000>;
+		status = "okay";
 	};
 
 	vph_pwr: regulator-vph-pwr {

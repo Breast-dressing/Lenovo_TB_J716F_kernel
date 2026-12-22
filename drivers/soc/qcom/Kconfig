@@ -318,3 +318,12 @@ config QCOM_J716F_DIAG
 	  kernel context without taking timer interrupts or pseudo-NMIs,
 	  so the last breadcrumb is the only way to find the stalled
 	  access.  Say N on anything but the TB-J716F port.
+
+config QCOM_BOOT_LOG
+	tristate "Qualcomm bootloader log support"
+	depends on OF_RESERVED_MEM
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  Expose the bootloader log region reserved by the firmware through
+	  /proc/bootlog.  This is the J716F ABL boot log at 0xb0000000,
+	  matching the 4.19 vendor "debug,bootlog" node.

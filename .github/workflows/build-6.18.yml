@@ -38,10 +38,25 @@ jobs:
           cp arch/arm64/configs/j716f_defconfig out/.config
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_SPMI_MSM_PMIC_ARB=y$' out/.config
+          grep -q '^CONFIG_CMDLINE_EXTEND=y$' out/.config
+          grep -q '^CONFIG_CMDLINE="cgroup_disable=pressure"$' out/.config
+          grep -q '^CONFIG_LSM=.*selinux' out/.config
+          grep -q '^CONFIG_DEFAULT_SECURITY_SELINUX=y$' out/.config
+          grep -q '^CONFIG_QCOM_SPMI_ADC5=y$' out/.config
+          grep -q '^CONFIG_QCOM_Q6V5_PAS=y$' out/.config
+          grep -q '^CONFIG_QCOM_TSENS=y$' out/.config
+          grep -q '^CONFIG_QCOM_BOOT_LOG=y$' out/.config
+          grep -q '^CONFIG_ATH11K=y$' out/.config
+          grep -q '^CONFIG_ATH11K_PCI=y$' out/.config
+          grep -q '^CONFIG_INIT_STACK_NONE=y$' out/.config
+          grep -q '^CONFIG_DEBUG_INFO_DWARF' out/.config
+          if grep -q '^CONFIG_PANIC_ON_OOPS=y$' out/.config; then echo 'PANIC_ON_OOPS unexpectedly enabled'; exit 1; fi
+          if grep -q '^CONFIG_QCOM_PMIC_GLINK=' out/.config; then echo 'QCOM_PMIC_GLINK unexpectedly enabled'; exit 1; fi
+          if grep -q '^CONFIG_MODULE_SIG=y$' out/.config; then echo 'MODULE_SIG unexpectedly enabled'; exit 1; fi
           if grep -q '^CONFIG_KASAN=y$' out/.config; then echo 'KASAN unexpectedly enabled'; exit 1; fi
           if grep -q '^CONFIG_KFENCE=y$' out/.config; then echo 'KFENCE unexpectedly enabled'; exit 1; fi
           if grep -q '^CONFIG_CFI=y$' out/.config; then echo 'CFI unexpectedly enabled'; exit 1; fi
-          grep -E '^CONFIG_(LOCALVERSION|SPMI_MSM_PMIC_ARB|CMDLINE|ANDROID_BINDER_IPC|SECURITY_SELINUX|DM_VERITY)=' out/.config || true
+          grep -E '^CONFIG_(LOCALVERSION|SPMI_MSM_PMIC_ARB|CMDLINE|CMDLINE_EXTEND|ANDROID_BINDER_IPC|SECURITY_SELINUX|DEFAULT_SECURITY_SELINUX|LSM|DM_VERITY|PANIC_ON_OOPS|PANIC_TIMEOUT|QCOM_SPMI_ADC5|QCOM_Q6V5_PAS|QCOM_TSENS|QCOM_PMIC_GLINK|QCOM_BOOT_LOG|ATH11K|ATH11K_PCI|MODULE_SIG|INIT_STACK_NONE|DEBUG_INFO_DWARF)=' out/.config || true
 
       - name: Build Image and J716F DTB
         run: |
