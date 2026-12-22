@@ -25,6 +25,7 @@
 #include <linux/version.h>
 #include <linux/delay.h>
 #include <linux/atomic.h>
+#include <linux/kstrtox.h>
 #include "goodix_ts_core.h"
 
 #define QUERYBIT(longlong, bit) (!!(longlong[bit/8] & (1 << bit%8)))
@@ -144,7 +145,7 @@ static ssize_t gsx_gesture_enable_store(struct goodix_ext_module *module,
 	bool val;
 	int ret;
 
-	ret = strtobool(buf, &val);
+	ret = kstrtobool(buf, &val);
 	if (ret < 0)
 		return ret;
 
