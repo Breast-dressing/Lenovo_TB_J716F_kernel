@@ -38,32 +38,19 @@ jobs:
           cp arch/arm64/configs/j716f_defconfig out/.config
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_SPMI_MSM_PMIC_ARB=y$' out/.config
-          grep -q '^CONFIG_ATH11K=m$' out/.config
-          grep -q '^CONFIG_ATH11K_PCI=m$' out/.config
-          grep -q 'a650_sqe.fw' out/.config
-          test -f j716f/firmware/a650_sqe.fw
-          test -f j716f/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mdt
           if grep -q '^CONFIG_KASAN=y$' out/.config; then echo 'KASAN unexpectedly enabled'; exit 1; fi
           if grep -q '^CONFIG_KFENCE=y$' out/.config; then echo 'KFENCE unexpectedly enabled'; exit 1; fi
           if grep -q '^CONFIG_CFI=y$' out/.config; then echo 'CFI unexpectedly enabled'; exit 1; fi
           grep -E '^CONFIG_(LOCALVERSION|SPMI_MSM_PMIC_ARB|CMDLINE|ANDROID_BINDER_IPC|SECURITY_SELINUX|DM_VERITY)=' out/.config || true
 
-      - name: Build Image, modules and J716F DTB
+      - name: Build Image and J716F DTB
         run: |
           set -e
           jobs=$(nproc)
           [ "$jobs" -gt 4 ] && jobs=4
           echo "using -j$jobs"
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
-            -j"$jobs" Image modules qcom/sm8250-lenovo-j716f.dtb
-
-      - name: Install kernel modules
-        run: |
-          set -e
-          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
-            INSTALL_MOD_PATH=out/modules_install modules_install
-          tar -C out/modules_install -czf out/j716f-6.18.68-modules.tar.gz .
-          ls -lh out/j716f-6.18.68-modules.tar.gz
+            -j"$jobs" Image qcom/sm8250-lenovo-j716f.dtb
 
       - name: Collect artifacts
         run: |
@@ -77,9 +64,9 @@ jobs:
             echo "clang=$(clang --version | head -n1)"
             echo "kernel_release=$(cat out/include/config/kernel.release)"
             echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            sha256sum out/Image out/sm8250-lenovo-j716f.dtb out/j716f_defconfig.used out/j716f-6.18.68-modules.tar.gz
+            sha256sum out/Image out/sm8250-lenovo-j716f.dtb out/j716f_defconfig.used
           } | tee out/BUILD-INFO.txt
-          ls -lh out/Image out/sm8250-lenovo-j716f.dtb out/j716f-6.18.68-modules.tar.gz
+          ls -lh out/Image out/sm8250-lenovo-j716f.dtb
 
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
@@ -89,7 +76,6 @@ jobs:
             out/Image
             out/sm8250-lenovo-j716f.dtb
             out/j716f_defconfig.used
-            out/j716f-6.18.68-modules.tar.gz
             out/BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 30
@@ -103,11 +89,11 @@ jobs:
           tag="$GITHUB_REF_NAME"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
-              out/j716f_defconfig.used out/j716f-6.18.68-modules.tar.gz out/BUILD-INFO.txt --clobber
+              out/j716f_defconfig.used out/BUILD-INFO.txt --clobber
           else
             gh release create "$tag" out/Image out/sm8250-lenovo-j716f.dtb \
-              out/j716f_defconfig.used out/j716f-6.18.68-modules.tar.gz out/BUILD-INFO.txt \
+              out/j716f_defconfig.used out/BUILD-INFO.txt \
               --title "J716F 6.18.68 kernel $tag" \
-              --notes "GitHub Actions build of $GITHUB_SHA on AOSP ACK android17-6.18-lts Linux 6.18.68. Includes Image, J716F DTB, modules tarball and embedded Adreno 650 firmware; the proprietary stock boot shell and DTBO are combined locally into boot.img." \
+              --notes "GitHub Actions build of $GITHUB_SHA on AOSP ACK android17-6.18-lts Linux 6.18.68. Kernel Image and J716F DTB only; the proprietary stock boot shell and DTBO are combined locally into boot.img." \
               --prerelease --verify-tag
           fi

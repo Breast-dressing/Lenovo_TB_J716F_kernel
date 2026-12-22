@@ -10,10 +10,12 @@
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/of_irq.h>
 #include <linux/pm_opp.h>
 
+#include <drm/drm_managed.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_file.h>
 #include <drm/drm_framebuffer.h>
@@ -31,6 +33,8 @@
 #include "dpu_crtc.h"
 #include "dpu_encoder.h"
 #include "dpu_formats.h"
+#include "dpu_hw_ctl.h"
+#include "dpu_hw_intf.h"
 #include "dpu_hw_vbif.h"
 #include "dpu_kms.h"
 #include "dpu_plane.h"
@@ -57,6 +61,75 @@ module_param(dpu_use_virtual_planes, bool, 0);
 
 static int dpu_kms_hw_init(struct msm_kms *kms);
 static void _dpu_kms_mmu_destroy(struct dpu_kms *dpu_kms);
+
+/*
+ * J716F: the bootloader hands over a live scanout.  Its SSPP keeps fetching
+ * from the physical framebuffer address, which has no translation in the
+ * display IOMMU page tables we are about to install - that is the context
+ * fault seen at 0x9c0xxxxx (iova_to_phys == 0).  Stop the pixel stream, let
+ * the outstanding flushes drain, abort the control path, and only then allow
+ * the context switch.  If we cannot confirm the old DMA is gone, fail the
+ * probe instead of switching underneath a live fetch.
+ */
+static int dpu_kms_halt_legacy_scanout(struct dpu_kms *dpu_kms)
+{
+	struct drm_device *dev = dpu_kms->dev;
+	const struct dpu_mdss_cfg *cat = dpu_kms->catalog;
+	struct dpu_hw_intf *intf;
+	struct dpu_hw_ctl *ctl;
+	u32 pending;
+	int i, retry, left = 0;
+
+	for (i = 0; i < cat->intf_count; i++) {
+		if (cat->intf[i].type == INTF_NONE)
+			continue;
+
+		intf = dpu_hw_intf_init(dev, &cat->intf[i], dpu_kms->mmio,
+					cat->mdss_ver);
+		if (IS_ERR_OR_NULL(intf))
+			continue;
+
+		if (intf->ops.enable_timing)
+			intf->ops.enable_timing(intf, 0);
+
+		drmm_kfree(dev, intf);
+	}
+
+	for (i = 0; i < cat->ctl_count; i++) {
+		ctl = dpu_hw_ctl_init(dev, &cat->ctl[i], dpu_kms->mmio,
+				      cat->mdss_ver, cat->mixer_count,
+				      cat->mixer);
+		if (IS_ERR_OR_NULL(ctl))
+			continue;
+
+		for (retry = 0; retry < 200; retry++) {
+			pending = ctl->ops.get_pending_flush ?
+				  ctl->ops.get_pending_flush(ctl) : 0;
+			if (!pending)
+				break;
+			usleep_range(500, 1000);
+		}
+
+		/* Abort whatever is still outstanding on this control path. */
+		if (ctl->ops.reset)
+			ctl->ops.reset(ctl);
+
+		pending = ctl->ops.get_pending_flush ?
+			  ctl->ops.get_pending_flush(ctl) : 0;
+		if (pending) {
+			DPU_ERROR("ctl %d still pending after reset: %#x\n",
+				  i, pending);
+			left++;
+		}
+
+		drmm_kfree(dev, ctl);
+	}
+
+	pr_err("J716F_TAKEOVER legacy scanout halted intf=%d ctl=%d stuck=%d\n",
+	       cat->intf_count, cat->ctl_count, left);
+
+	return left ? -EBUSY : 0;
+}
 
 #ifdef CONFIG_DEBUG_FS
 static int _dpu_danger_signal_status(struct seq_file *s,
@@ -1176,6 +1249,16 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 	if (!dpu_kms->catalog) {
 		DPU_ERROR("device config not known!\n");
 		rc = -EINVAL;
+		goto err_pm_put;
+	}
+
+	/*
+	 * J716F: stop the bootloader's live scanout before the display MMU
+	 * context is installed.  Fail hard rather than switch underneath it.
+	 */
+	rc = dpu_kms_halt_legacy_scanout(dpu_kms);
+	if (rc) {
+		DPU_ERROR("legacy scanout still active: %d\n", rc);
 		goto err_pm_put;
 	}
 
