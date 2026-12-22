@@ -1,0 +1,81 @@
+name: Build clean AOSP ACK 6.18.68 baseline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - j716f-6.18.68-ack
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev libdw-dev libdwarf-dev \
+            dwarves cpio kmod lz4 zstd device-tree-compiler python3 \
+            clang lld llvm gcc-aarch64-linux-gnu
+          echo "nproc=$(nproc)"
+          clang --version | head -n1
+          ld.lld --version | head -n1
+          pahole --version
+
+      - name: Configure clean ACK 6.18.68
+        run: |
+          set -e
+          grep -q '^SUBLEVEL = 68$' Makefile
+          if git ls-files | grep -qi j716f; then
+            echo 'J716F files unexpectedly present in the clean ACK baseline'
+            exit 1
+          fi
+          mkdir -p out
+          cp arch/arm64/configs/gki_defconfig out/.config
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -q '^CONFIG_MODULES=y$' out/.config
+          grep -E '^CONFIG_(LOCALVERSION|MODULES|DEBUG_INFO_BTF|ANDROID_BINDER_IPC|SECURITY_SELINUX|MODULE_SIG)=' out/.config || true
+
+      - name: Build clean ACK 6.18.68 Image and modules
+        run: |
+          set -e
+          jobs=$(nproc)
+          [ "$jobs" -gt 4 ] && jobs=4
+          echo "using -j$jobs"
+          make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            -j"$jobs" Image modules
+
+      - name: Collect baseline artifacts
+        run: |
+          set -e
+          cp out/arch/arm64/boot/Image out/Image
+          cp out/.config out/gki_defconfig.used
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner=$(uname -srm)"
+            echo "clang=$(clang --version | head -n1)"
+            echo "kernel_release=$(cat out/include/config/kernel.release)"
+            echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            sha256sum out/Image out/gki_defconfig.used
+          } | tee out/BUILD-INFO.txt
+          ls -lh out/Image
+
+      - name: Upload baseline artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ack-6.18.68-clean-baseline
+          path: |
+            out/Image
+            out/gki_defconfig.used
+            out/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 30
