@@ -54,8 +54,6 @@ static struct class* penraw_char_dev_class = NULL; /* class object */
 #include <linux/uaccess.h>
 
 #ifdef CONFIG_DRM
-#include <drm/drm_panel.h>
-struct drm_panel *goodix_panel;
 #endif
 
 struct goodix_ts_core *cd_next = NULL;
@@ -1157,7 +1155,7 @@ exit:
 
 static int rawdata_proc_open(struct inode *inode, struct file *file)
 {
-	return single_open_size(file, rawdata_proc_show, PDE_DATA(inode), PAGE_SIZE * 10);
+	return single_open_size(file, rawdata_proc_show, pde_data(inode), PAGE_SIZE * 10);
 }
 
 static const struct proc_ops rawdata_proc_ops = {
@@ -1268,38 +1266,6 @@ static int goodix_parse_dt_resolution(struct device_node *node,
 		swap(board_data->panel_max_x, board_data->panel_max_y);
 
 	return 0;
-}
-
-int check_panel_dt(struct device_node *np)
-{
-	int i;
-	int count;
-	struct device_node *node_f;
-	struct drm_panel *panel;
-	count = of_count_phandle_with_args(np, "panel", NULL);
-	if (count <= 0)
-		return 0;
-
-	for (i = 0; i < count; i++) {
-		node_f = of_parse_phandle(np, "panel", i);
-		panel = of_drm_find_panel(node_f);
-		of_node_put(node_f);
-#if 0
-		if (IS_ERR(panel)) {
-			ret=PTR_ERR(panel);
-			printk("goodix panel ret==%d\n",ret);
-			goodix_panel = panel;
-			return 0;
-		}
-#endif
-		if (!IS_ERR(panel)) { 
-			ts_info("check_panel_dt: find panel!\n");
-			goodix_panel = panel;
-			return 0; 
-		}
-	}
-
-	return -ENODEV;
 }
 
 /**
@@ -2308,62 +2274,6 @@ out:
 	return 0;
 }
 
-#ifdef CONFIG_FB
-/**
- * goodix_ts_fb_notifier_callback - Framebuffer notifier callback
- * Called by kernel during framebuffer blanck/unblank phrase
- */
-int goodix_ts_fb_notifier_callback(struct notifier_block *self,
-		unsigned long event, void *data)
-{
-	struct goodix_ts_core *core_data =
-		container_of(self, struct goodix_ts_core, fb_notifier);
-	struct fb_event *fb_event = data;
-
-	if (fb_event && fb_event->data && core_data) {
-		if (event == FB_EARLY_EVENT_BLANK) {
-			/* before fb blank */
-		} else if (event == FB_EVENT_BLANK) {
-			int *blank = fb_event->data;
-			if (*blank == FB_BLANK_UNBLANK)
-				goodix_ts_resume(core_data);
-			else if (*blank == FB_BLANK_POWERDOWN)
-				goodix_ts_suspend(core_data);
-		}
-	}
-
-	return 0;
-}
-#endif
-
-#if defined (CONFIG_DRM)
-int goodix_drm_notifier_callback(struct notifier_block *self,unsigned long event, void *data)
-{
-	struct goodix_ts_core *core_data =container_of(self, struct goodix_ts_core, fb_notifier);
-	struct fb_event *fb_event = data;
-
-	if (fb_event && fb_event->data && core_data) {
-		int *blank = fb_event->data;
-		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
-				ts_info("drm: panel power down");
-				goodix_ts_suspend(core_data);
-			}
-
-			/* before fb blank */
-		} else if (event == DRM_PANEL_EVENT_BLANK) {
-			if (*blank == DRM_PANEL_BLANK_UNBLANK) {
-				ts_info("drm: panel unblank");
-				goodix_ts_resume(core_data);
-			}
-			//queue_delayed_work(core_data->resume_workqueue,&core_data->resume_work,msecs_to_jiffies(0));
-		}
-	}
-
-	return 0;
-}
-#endif
-
 static void goodix_ts_pen_on(struct goodix_ts_core *core_data)
 {
 	int ret;
@@ -2546,19 +2456,6 @@ int goodix_ts_stage2_init(struct goodix_ts_core *cd)
 	}
 	ts_info("success register irq");
 
-	//#ifdef CONFIG_FB
-	//cd->fb_notifier.notifier_call = goodix_ts_fb_notifier_callback;
-	//if (fb_register_client(&cd->fb_notifier))
-	//ts_err("Failed to register fb notifier client:%d", ret);
-#ifdef CONFIG_DRM
-	printk("goodix drm notifier\n");
-	cd->fb_notifier.notifier_call = goodix_drm_notifier_callback;
-	//if(msm_drm_register_client(&core_data->fb_notifier))
-	if(goodix_panel == NULL)
-		printk("!!!!goodix drm panel is  NULL\n");
-	else if(drm_panel_notifier_register(goodix_panel, &cd->fb_notifier)) 
-		ts_info(" Unable to register goodix fb_notifier\n");	
-#endif
 	/* create procfs files */
 	goodix_ts_procfs_init(cd);
 
@@ -2882,7 +2779,6 @@ err_out:
 static int goodix_ts_probe(struct platform_device *pdev)
 {
 	struct goodix_bus_interface *bus_interface;
-	struct device_node *dp;
 
 	ts_info("IN");
 
@@ -2893,13 +2789,7 @@ static int goodix_ts_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	if (IS_ENABLED(CONFIG_OF) && bus_interface->dev->of_node) {
-		dp =bus_interface->dev->of_node;
-		if (check_panel_dt(dp)) {
-			ts_err("goodix_ts_core: panel driver not ready!\n");
-			return -EPROBE_DEFER;
-		}
-	} else {
+	if (!IS_ENABLED(CONFIG_OF) || !bus_interface->dev->of_node) {
 		ts_err("no valid device tree node found");
 		return -ENODEV;
 	}
@@ -2919,9 +2809,6 @@ static void goodix_ts_remove(struct platform_device *pdev)
 		gesture_module_exit();
 		inspect_module_exit();
 		hw_ops->irq_enable(core_data, false);
-#ifdef CONFIG_FB
-		fb_unregister_client(&core_data->fb_notifier);
-#endif
 		ctn730_notifier_unregister(&core_data->ctn730_notifier);
 		core_module_prob_sate = CORE_MODULE_REMOVED;
 		if (atomic_read(&core_data->ts_esd.esd_on))

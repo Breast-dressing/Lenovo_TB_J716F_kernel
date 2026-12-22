@@ -520,7 +520,6 @@ struct goodix_ts_core {
 	//struct delayed_work resume_work;
 
 #ifdef CONFIG_FB
-	struct notifier_block fb_notifier;
 #endif
 	struct notifier_block ctn730_notifier;
 };
