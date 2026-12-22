@@ -2193,7 +2193,7 @@ exit1:
 }
 
 
-static int ctn730_remove(struct i2c_client *client)
+static void ctn730_remove(struct i2c_client *client)
 
 {
 	struct ctn730_dev *ctn730_dev;
@@ -2208,8 +2208,6 @@ static int ctn730_remove(struct i2c_client *client)
 
 
 	kfree(ctn730_dev);
-
-	return 0;
 }
 
 
