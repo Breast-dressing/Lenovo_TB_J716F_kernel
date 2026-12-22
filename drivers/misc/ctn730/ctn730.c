@@ -23,7 +23,6 @@
 #include <linux/of.h>
 #include <linux/firmware.h>
 #include <linux/vmalloc.h>
-#include <linux/fb.h>
 
 #include <linux/bitops.h>
 
@@ -1972,56 +1971,6 @@ static int ctn730_uevent(const struct device *dev, struct kobj_uevent_env *env)
 	.uevent = ctn730_uevent,
 };
 
-#if defined (CONFIG_FB)
-
-int ctn730_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
-{
-	struct ctn730_dev *ctn730_dev = container_of(self,
-			struct ctn730_dev, drm_notifier);
-
-	struct fb_event *fb_event = data;
-	int *blank;
-
-	if(ctn730_dev == NULL){
-		ctn730_err("no ctn730_dev\n");
-		return -ENODEV;
-	}
-	if(data == NULL){
-		ctn730_err("no data\n");
-		return -ENODATA;
-	}
-	if (event != FB_EVENT_BLANK || !fb_event || !fb_event->data)
-		return 0;
-	blank = fb_event->data;
-	if (*blank == FB_BLANK_POWERDOWN) {
-		mutex_lock(&ctn730_dev->report_info_mutex);
-		ctn730_dev->need_report_info = 0;
-		mutex_unlock(&ctn730_dev->report_info_mutex);
-		ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
-		if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
-			ctn730_dev->status = need_to_host_ctrl_disable_send_charging_info;
-			schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
-		}
-		else{
-			ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
-		}
-	} else if (*blank == FB_BLANK_UNBLANK) {
-		mutex_lock(&ctn730_dev->report_info_mutex);
-		ctn730_dev->need_report_info = 1;
-		mutex_unlock(&ctn730_dev->report_info_mutex);
-		ctn730_err("need_report_info:%d report_info:%d\n",ctn730_dev->need_report_info, ctn730_dev->report_info);
-		if(ctn730_dev->pen_info.charge_state == charging && ctn730_dev->have_mac){
-			ctn730_dev->status = need_to_host_ctrl_enable_send_charging_info;
-			schedule_delayed_work(&ctn730_dev->set_work, msecs_to_jiffies(CMD_DELAY_TIME));
-		}
-		else{
-			ctn730_err("status: %s have_mac %d,no charging info cmd\n", status_text[ctn730_dev->status],ctn730_dev->have_mac );
-		}
-	}
-     return 0;
-}
-#endif
-
 /*
  * ctn730_probe
  */
@@ -2111,11 +2060,6 @@ static int ctn730_probe(struct i2c_client *client)
 		device_create_file(ctn730_dev->ctn730_device.this_device,ctn730_attrs[i]);
 	}
 	ctn730_dev->dev = ctn730_dev->ctn730_device.this_device;
-#ifdef CONFIG_FB
-	ctn730_dev->drm_notifier.notifier_call = ctn730_drm_notifier_callback;
-	if (fb_register_client(&ctn730_dev->drm_notifier))
-		ctn730_err("Unable to register ctn730_fb_notifier\n");
-#endif
 	device_init_wakeup(ctn730_dev->ctn730_device.this_device, 1);
 	device_wakeup_enable(ctn730_dev->ctn730_device.this_device);
 	ctn730_dbg("requesting IRQ %d\n", ctn730_dev->irq);
@@ -2164,9 +2108,6 @@ static void ctn730_remove(struct i2c_client *client)
 	pr_info("ctn730_remove:%s\n", __func__);
 
 	ctn730_dev = i2c_get_clientdata(client);
-#ifdef CONFIG_FB
-	fb_unregister_client(&ctn730_dev->drm_notifier);
-#endif
 	free_irq(ctn730_dev->irq, ctn730_dev);
 	misc_deregister(&ctn730_dev->ctn730_device);
 	gpio_free(ctn730_dev->irq_gpio);
