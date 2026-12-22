@@ -3107,7 +3107,7 @@ static int __init goodix_ts_core_init(void)
 	}
 
 	/* register a class */
-	penraw_char_dev_class = class_create(THIS_MODULE, DEVICE_NAME);
+	penraw_char_dev_class = class_create(DEVICE_NAME);
 	if (IS_ERR(penraw_char_dev_class)) {
 		printk(KERN_ERR "class_create()\n");
 		cdev_del(&penraw_char_dev);
