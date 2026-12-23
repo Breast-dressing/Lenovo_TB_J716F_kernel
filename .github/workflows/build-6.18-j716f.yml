@@ -85,9 +85,10 @@ jobs:
           cp out/arch/arm64/boot/Image out/Image
           cp out/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
           cp out/.config out/j716f_defconfig.used
+          MODPATH="$PWD/out/modules_install"
           make O=out ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- \
-            INSTALL_MOD_PATH=out/modules_install INSTALL_MOD_STRIP=1 modules_install
-          tar -C out/modules_install \
+            INSTALL_MOD_PATH="$MODPATH" INSTALL_MOD_STRIP=1 modules_install
+          tar -C "$MODPATH" \
             --exclude='lib/modules/*/build' --exclude='lib/modules/*/source' \
             -czf out/j716f-modules.tar.gz lib/modules
           {
