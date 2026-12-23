@@ -244,7 +244,10 @@ static const char * const status_text[] = {
 	"bist_err",
 };
 
-extern int register_hardware_info(const char *name, const char *model);
+static inline int register_hardware_info(const char *name, const char *model)
+{
+	return 0;
+}
 static int ctn730_parse_message(struct ctn730_dev *ctn730_dev, char cmd, char * data, int count);
 
 struct ctn730_dev *ctn730;

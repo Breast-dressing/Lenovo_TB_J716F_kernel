@@ -66,7 +66,10 @@ static unsigned char pen_buffer_wp;
 
 struct goodix_module goodix_modules;
 int core_module_prob_sate = CORE_MODULE_UNPROBED;
-extern int register_hardware_info(const char *name, const char *model);
+static inline int register_hardware_info(const char *name, const char *model)
+{
+	return 0;
+}
 char hardinfo[64];
 
 //listen ctn730 stylus status to control TP pen_mode on/off
