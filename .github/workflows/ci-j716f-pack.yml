@@ -1,0 +1,66 @@
+name: J716F 6.18 boot pack
+on:
+  workflow_dispatch:
+    inputs:
+      core_run_id:
+        description: "Actions run containing the j716f-61870-core artifact"
+        required: true
+        default: "51558785625"
+      shell_release_id:
+        description: "Draft release ID containing j716f-stock-boot-shell.tar.gz"
+        required: true
+        default: "495947870"
+permissions:
+  contents: write
+  actions: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_RUN_ID: ${{ inputs.core_run_id }}
+      SHELL_RELEASE_ID: ${{ inputs.shell_release_id }}
+    steps:
+      - name: Checkout CI control branch
+        uses: actions/checkout@v4
+        with:
+          ref: ci-j716f
+          persist-credentials: false
+      - name: Checkout J716F target
+        uses: actions/checkout@v4
+        with:
+          ref: j716f-6.18.70
+          path: target
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Run pack job
+        run: |
+          set -o pipefail
+          bash ci/pack.sh 2>&1 | tee /tmp/pack.log
+      - name: Upload boot artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-61870-boot
+          path: |
+            target/out/boot/j716f-61870-boot.img
+            target/out/boot/BUILD-INFO.txt
+            target/out/boot/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish pack failure log
+        if: failure()
+        run: |
+          set -euo pipefail
+          tail -n 160 /tmp/pack.log > /tmp/pack-tail.log 2>/dev/null || true
+          cd target
+          git checkout -f -B ci-pack-report-j716f HEAD
+          mkdir -p reports
+          cp /tmp/pack-tail.log reports/pack.txt || true
+          printf '%s\n' "$(date -u +%FT%TZ) pack failure; run=${GITHUB_RUN_ID}; target=$(git rev-parse HEAD)" > reports/README.txt
+          git config user.name 'j716f-ci'
+          git config user.email 'ci@j716f.local'
+          git add -f reports/pack.txt reports/README.txt
+          git commit -m 'ci: record j716f boot pack failure'
+          git push --force origin HEAD:refs/heads/ci-pack-report-j716f
