@@ -1,1 +1,1 @@
-run 1: J716F DTS import + target registration + DTB build
+run 2: j716f adsp heap fix + dtb build
