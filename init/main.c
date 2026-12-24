@@ -111,6 +111,9 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <asm/j716f-early-display.h>
+#endif
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/initcall.h>
@@ -1026,6 +1029,9 @@ void start_kernel(void)
 	setup_arch_task_struct_size();
 #endif
 	setup_arch(&command_line);
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("ARCH END");
+#endif
 	/* Static keys and static calls are needed by LSMs */
 	jump_label_init();
 	static_call_init();
@@ -1065,6 +1071,9 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("MM END");
+#endif
 	maple_tree_init();
 	poking_init();
 	ftrace_init();
@@ -1110,6 +1119,9 @@ void start_kernel(void)
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("IRQ END");
+#endif
 	tick_init();
 	rcu_init_nohz();
 	timers_init();
@@ -1118,6 +1130,9 @@ void start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("TIME END");
+#endif
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1142,6 +1157,9 @@ void start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("CONSOLE END");
+#endif
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
