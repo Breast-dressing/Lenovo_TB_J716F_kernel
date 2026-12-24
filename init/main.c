@@ -1036,17 +1036,32 @@ void start_kernel(void)
 	jump_label_init();
 	static_call_init();
 	early_security_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("STATIC END");
+#endif
 	setup_boot_config();
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("CFG END");
+#endif
 	setup_per_cpu_areas();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("PERCPU END");
+#endif
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
 	early_numa_node_init();
 	boot_cpu_hotplug_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("CPU0 END");
+#endif
 
 	print_kernel_cmdline(saved_command_line);
 	/* parameters may set static keys */
 	parse_early_param();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("EARLY END");
+#endif
 	after_dashes = parse_args("Booting kernel",
 				  static_command_line, __start___param,
 				  __stop___param - __start___param,
@@ -1058,9 +1073,15 @@ void start_kernel(void)
 	if (!IS_ERR_OR_NULL(after_dashes))
 		parse_args("Setting init args", after_dashes, NULL, 0, -1, -1,
 			   NULL, set_init_arg);
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("ARGS END");
+#endif
 
 	/* Architectural and non-timekeeping rng init, before allocator init */
 	random_init_early(command_line);
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("RAND END");
+#endif
 
 	/*
 	 * These use large bootmem allocations and must precede
@@ -1070,6 +1091,9 @@ void start_kernel(void)
 	vfs_caches_init_early();
 	sort_main_extable();
 	trap_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("TRAP END");
+#endif
 	mm_core_init();
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
 	j716f_early_display_mark("MM END");
