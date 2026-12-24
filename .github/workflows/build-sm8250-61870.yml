@@ -1,0 +1,59 @@
+name: Build SM8250 6.18.70
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-61870]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: j716f-6.18.70
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Build
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev libdw-dev libdwarf-dev dwarves cpio kmod lz4 zstd device-tree-compiler python3 clang lld llvm libclang-dev bindgen
+          if command -v rustup >/dev/null 2>&1; then
+            rustup toolchain install 1.85.1 --profile minimal
+            rustup default 1.85.1
+          else
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.85.1
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="$(llvm-config --libdir)"
+          clang --version | head -1; rustc --version; bindgen --version
+          set -o pipefail
+          OPLUS_TARGET=kebab BUILD_MODE=fast ./build.sh core --single-dtb 2>&1 | tee /tmp/build.log
+      - name: Artifacts
+        if: success()
+        run: |
+          mkdir -p dist
+          cp out/core/arch/arm64/boot/Image out/core/arch/arm64/boot/dts/qcom/sm8250-oplus-19805.dtb dist/
+          cp out/core/.config dist/build.config
+          cp /tmp/build.log dist/
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: sm8250-61870
+          path: dist
+          if-no-files-found: error
+      - name: Failure log
+        if: failure()
+        run: |
+          tail -n 3000 /tmp/build.log > /tmp/tail.log 2>/dev/null || true
+          git checkout -f -B build-report-61870 HEAD
+          mkdir -p reports
+          cp /tmp/tail.log reports/build.log || true
+          git config user.name ci
+          git config user.email ci@local
+          git add reports
+          git commit -m 'ci: build failure log' || exit 0
+          git push --force origin HEAD:refs/heads/build-report-61870
