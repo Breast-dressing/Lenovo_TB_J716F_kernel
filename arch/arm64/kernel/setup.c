@@ -171,12 +171,44 @@ static void __init smp_build_mpidr_hash(void)
 #include "sm8250-fdt-handoff.h"
 #endif
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <linux/notifier.h>
 #include <asm/j716f-early-display.h>
 #include "j716f-early-display.h"
 
 void __init j716f_early_display_mark(const char *text)
 {
 	j716f_early_display_line(text);
+}
+
+static int __init j716f_early_display_panic_notify(struct notifier_block *nb,
+						   unsigned long action, void *data)
+{
+	static bool displayed;
+	char line[128];
+
+	if (displayed)
+		return NOTIFY_DONE;
+	displayed = true;
+	snprintf(line, sizeof(line), "PANIC %.90s",
+		 data ? (const char *)data : "(none)");
+	j716f_early_display_line(line);
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block j716f_early_display_panic_nb __initdata = {
+	.notifier_call = j716f_early_display_panic_notify,
+};
+
+void __init j716f_early_display_panic_register(void)
+{
+	atomic_notifier_chain_register(&panic_notifier_list,
+				       &j716f_early_display_panic_nb);
+}
+
+void __init j716f_early_display_panic_unregister(void)
+{
+	atomic_notifier_chain_unregister(&panic_notifier_list,
+					 &j716f_early_display_panic_nb);
 }
 #endif
 
@@ -220,9 +252,6 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 	 * dt_virt is a fixmap address, hence __pa(dt_virt) can't be used.
 	 * Pass dt_phys directly.
 	 */
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("DT SCAN");
-#endif
 	if (!early_init_dt_scan(scan_fdt, scan_phys)) {
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
 		j716f_early_display_line("DT FAIL");
@@ -339,6 +368,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_fixmap_init();
 	early_ioremap_init();
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_panic_register();
 	j716f_early_display_line("J716F 6.18.70");
 #endif
 
@@ -393,49 +423,28 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	/* Parse the ACPI tables for possible boot-time configuration */
 	acpi_boot_table_init();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("ACPI END");
-#endif
 
 	if (acpi_disabled)
 		unflatten_device_tree();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("TREE END");
-#endif
 
 	bootmem_init();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("BOOTMEM END");
-#endif
 
 	kasan_init();
 
 	request_standard_resources();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("STDRES END");
-#endif
 
 	early_ioremap_reset();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("RESET END");
-#endif
 
 	if (acpi_disabled)
 		psci_dt_init();
 	else
 		psci_acpi_init();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("PSCI END");
-#endif
 
 	arm64_rsi_init();
 
 	init_bootcpu_ops();
 	smp_init_cpus();
 	smp_build_mpidr_hash();
-#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
-	j716f_early_display_line("CPUS END");
-#endif
 
 #ifdef CONFIG_ARM64_SW_TTBR0_PAN
 	/*
