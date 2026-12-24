@@ -1,1 +1,1 @@
-run 10: early fb log console, target eed78be
+run 11: fix uninit page in alloc_frozen_pages + INIT_STACK_ALL_ZERO
