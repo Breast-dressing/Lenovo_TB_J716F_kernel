@@ -37,6 +37,9 @@
 #include "shuffle.h"
 
 #include <asm/setup.h>
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <asm/j716f-early-display.h>
+#endif
 
 #ifndef CONFIG_NUMA
 unsigned long max_mapnr;
@@ -2735,8 +2738,17 @@ void __init mm_core_init(void)
 	kho_memory_init();
 
 	memblock_free_all();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("MBFREE END");
+#endif
 	mem_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("PAGES END");
+#endif
 	kmem_cache_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("SLAB END");
+#endif
 	/*
 	 * page_owner must be initialized after buddy is ready, and also after
 	 * slab is ready so that stack_depot_init() works properly
@@ -2747,6 +2759,9 @@ void __init mm_core_init(void)
 	pgtable_cache_init();
 	debug_objects_mem_init();
 	vmalloc_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_mark("VMAP END");
+#endif
 	/* If no deferred init page_ext now, as vmap is fully initialized */
 	if (!deferred_struct_pages)
 		page_ext_init();
