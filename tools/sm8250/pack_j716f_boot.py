@@ -23,6 +23,8 @@ PAGE_SIZE = 4096
 BOOT_PARTITION_SIZE = 96 * 1024 * 1024
 HEADER_PAGE_SIZE = PAGE_SIZE
 HEADER_V2_SIZE = 0x67C
+CMDLINE_OFFSET = 64
+CMDLINE_SIZE = 512
 
 # (segment name, header size field offset)
 SIZE_FIELDS = (
@@ -83,6 +85,28 @@ def read_shell_dir(path):
     return header, segments
 
 
+def prepend_cmdline(header, prefix):
+    """Prepend extra kernel arguments to the boot v2 main command line."""
+    if not prefix:
+        return header
+    if "\0" in prefix:
+        raise ValueError("cmdline prefix must not contain NUL")
+    prefix = prefix.strip()
+    if not prefix:
+        return header
+    current = bytes(header[CMDLINE_OFFSET:CMDLINE_OFFSET + CMDLINE_SIZE]).split(b"\0", 1)[0]
+    command_line = prefix.encode("utf-8") + b" " + current
+    if len(command_line) >= CMDLINE_SIZE:
+        raise ValueError(
+            f"prepended cmdline is too long ({len(command_line)} bytes, max {CMDLINE_SIZE - 1})"
+        )
+    result = bytearray(header)
+    result[CMDLINE_OFFSET:CMDLINE_OFFSET + CMDLINE_SIZE] = command_line.ljust(
+        CMDLINE_SIZE, b"\0"
+    )
+    return result
+
+
 def validate_shell(header, segments, source):
     page_size = struct.unpack_from("<I", header, 36)[0]
     if page_size != PAGE_SIZE:
@@ -139,6 +163,11 @@ def main():
     parser.add_argument("--kernel-image", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--image-size", type=int, default=BOOT_PARTITION_SIZE)
+    parser.add_argument(
+        "--prepend-cmdline",
+        default="",
+        help="extra kernel arguments placed before the stock command line",
+    )
     args = parser.parse_args()
 
     if args.stock_boot:
@@ -148,6 +177,7 @@ def main():
         header, segments = read_shell_dir(args.shell_dir)
         source_name = str(args.shell_dir / "header.bin")
     validate_shell(header, segments, source_name)
+    header = prepend_cmdline(header, args.prepend_cmdline)
     kernel = args.kernel_image.read_bytes()
     image = pack(header, segments, kernel, args.image_size)
 
@@ -161,6 +191,8 @@ def main():
         f"kernel={len(kernel)} ramdisk={len(segments['ramdisk'])} "
         f"dtb={len(segments['dtb'])} cmdline preserved"
     )
+    if args.prepend_cmdline:
+        print(f"prepended cmdline: {args.prepend_cmdline.strip()}")
 
 
 if __name__ == "__main__":
