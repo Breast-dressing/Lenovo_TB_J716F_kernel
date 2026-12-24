@@ -5,8 +5,8 @@
  * DRM/fbcon driver has initialized.  Enabled only by
  * CONFIG_J716F_EARLY_DISPLAY_DIAG.
  */
-#ifndef __ASM_J716F_EARLY_DISPLAY_H
-#define __ASM_J716F_EARLY_DISPLAY_H
+#ifndef __ASM_J716F_EARLY_DISPLAY_IMPL_H
+#define __ASM_J716F_EARLY_DISPLAY_IMPL_H
 
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -28,7 +28,7 @@
 #define J716F_EARLY_FIRST_ROW		16U
 #define J716F_EARLY_TEXT_X		16U
 #define J716F_EARLY_BG_X		8U
-#define J716F_EARLY_MAX_LINES		8U
+#define J716F_EARLY_MAX_LINES		24U
 #define J716F_EARLY_BG_COLOR		0xff000000U
 #define J716F_EARLY_FG_COLOR		0xffffffffU
 
@@ -122,4 +122,4 @@ static __init void j716f_early_display_status(const char *tag, int rc)
 	j716f_early_display_line(buf);
 }
 
-#endif /* __ASM_J716F_EARLY_DISPLAY_H */
+#endif /* __ASM_J716F_EARLY_DISPLAY_IMPL_H */
