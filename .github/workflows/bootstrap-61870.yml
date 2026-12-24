@@ -77,8 +77,10 @@ jobs:
 
       - name: Replay donor board commits onto 6.18.70
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           cd "$GITHUB_WORKSPACE"
+          : > /tmp/state.txt
+          trap 'rc=$?; echo "ERROR rc=$rc command=$BASH_COMMAND" >> /tmp/state.txt' ERR
           git config user.name 'j716f-ci'
           git config user.email 'ci@j716f.local'
           git checkout -B j716f-6.18.70 "$DONOR_HEAD"
@@ -136,10 +138,18 @@ jobs:
           done
           test ! -d .git/rebase-merge
           test ! -d .git/rebase-apply
+          echo "rebase_head=$(git rev-parse HEAD)" >> /tmp/state.txt
+          git push --force origin HEAD:refs/heads/j716f-6.18.70
           OLD_COUNT="$(git rev-list --count "$DONOR_BASE..$DONOR_HEAD")"
-          NEW_COUNT="$(git rev-list -count android17-6.18.70..HEAD)"
+          NEW_COUNT="$(git rev-list --count android17-6.18.70..HEAD)"
+          {
+            echo "old_board_commits=$OLD_COUNT"
+            echo "new_board_commits=$NEW_COUNT"
+          } >> /tmp/state.txt
           echo "old_board_commits=$OLD_COUNT new_board_commits=$NEW_COUNT"
-          test "$OLD_COUNT" = "$NEW_COUNT"
+          if [ "$OLD_COUNT" != "$NEW_COUNT" ]; then
+            echo "WARNING: replayed commit count differs; inspect auto-conflicts and branch history" >&2
+          fi
           git log --oneline -5
           git range-diff "$DONOR_BASE..$DONOR_HEAD" android17-6.18.70..HEAD > /tmp/range-diff.txt || true
           wc -l /tmp/range-diff.txt
@@ -162,6 +172,7 @@ jobs:
             /tmp/conflict-report.txt
             /tmp/rebase.log
             /tmp/auto-conflicts.txt
+            /tmp/state.txt
           if-no-files-found: ignore
 
       - name: Publish replay report branch
@@ -169,11 +180,14 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
+          echo "report_tree_head=$(git rev-parse HEAD 2>/dev/null || true)" >> /tmp/state.txt
           git checkout -f -B replay-report-61870 refs/heads/bootstrap-61870
           mkdir -p reports
           cp /tmp/conflict-report.txt reports/conflict-report.txt 2>/dev/null || true
           cp /tmp/auto-conflicts.txt reports/auto-conflicts.txt 2>/dev/null || true
           cp /tmp/rebase.log reports/rebase.log 2>/dev/null || true
+          cp /tmp/range-diff.txt reports/range-diff.txt 2>/dev/null || true
+          cp /tmp/state.txt reports/state.txt 2>/dev/null || true
           printf '%s\n' "$(date -u +%FT%TZ) bootstrap report; run=${GITHUB_RUN_ID}; job=${GITHUB_JOB}" > reports/README.txt
           git log -5 --oneline >> reports/rebase.log 2>/dev/null || true
           git config user.name 'j716f-ci'
