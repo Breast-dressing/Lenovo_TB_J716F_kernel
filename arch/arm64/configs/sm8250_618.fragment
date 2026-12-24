@@ -14,9 +14,22 @@ CONFIG_ASHMEM=y
 
 # SM8250 embedded mainline FDT handoff & OPLUS bring-up essentials
 CONFIG_SM8250_FDT_HANDOFF=y
-CONFIG_J716F_ENTRY_RESET_BEACON=y
 CONFIG_OPLUS_KMSG_WB=y
 CONFIG_OPLUS_MANIFEST=y
+
+# This ACK gki_defconfig is a KASAN/KFENCE/UBSAN debug baseline. The working
+# J716F 7.4 port and previous 6.18 bring-up configs keep these off; SM8250 has
+# no MTE, and PANIC_ON_OOPS hides early oopses behind a silent logo hang.
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_PANIC_ON_OOPS is not set
+# CONFIG_CFI is not set
+# CONFIG_ARM64_BTI_KERNEL is not set
+# CONFIG_SHADOW_CALL_STACK is not set
+# CONFIG_MEM_ALLOC_PROFILING is not set
+# CONFIG_INIT_STACK_ALL_ZERO is not set
+CONFIG_INIT_STACK_NONE=y
 
 # Qualcomm SM8250 core SoC infrastructure (built-in for module-free Phase 0)
 CONFIG_ARCH_QCOM=y
