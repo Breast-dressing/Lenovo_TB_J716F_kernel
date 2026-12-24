@@ -1,2 +1,2 @@
-CORE_RUN_ID=51620721037
-CMDLINE_PREFIX=console=tty0
+CORE_RUN_ID=51629031339
+CMDLINE_PREFIX=console=tty0 clk_ignore_unused pd_ignore_unused
