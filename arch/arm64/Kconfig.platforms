@@ -328,6 +328,19 @@ config SM8250_FDT_HANDOFF
 	  and switch to it during setup_machine_fdt() when booted by stock ABL
 	  on a matching qcom,kona + oplus,dtsi_no device.
 
+config J716F_EARLY_DISPLAY_DIAG
+	bool "Lenovo TB-J716F early boot progress markers on the splash framebuffer"
+	depends on SM8250_FDT_HANDOFF
+	select FONT_SUPPORT
+	select FONT_8x16
+	help
+	  Diagnostic only. Paint short setup progress markers directly into the
+	  TB-J716F bootloader splash framebuffer (0x9c000000) before DRM or
+	  framebuffer-console initialization: FDT handoff result, early DT scan
+	  result and whether paging_init() was reached. This validates where an
+	  early boot hang happens when no serial or pstore log is available.
+	  Leave this disabled for normal builds.
+
 config ARCH_REALTEK
 	bool "Realtek Platforms"
 	select RESET_CONTROLLER
