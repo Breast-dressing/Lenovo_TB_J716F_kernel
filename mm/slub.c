@@ -54,6 +54,13 @@
 
 #include "internal.h"
 
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <asm/j716f-early-display.h>
+#define J716F_SLUB_MARK(text)	j716f_early_display_mark(text)
+#else
+#define J716F_SLUB_MARK(text)	do { } while (0)
+#endif
+
 /*
  * Lock order:
  *   1. slab_mutex (Global Mutex)
@@ -8640,6 +8647,7 @@ void __init kmem_cache_init(void)
 
 	/* Inform pointer hashing choice about slub debugging state. */
 	hash_pointers_finalize(__slub_debug_enabled());
+	J716F_SLUB_MARK("HASH END");
 
 	kmem_cache_node = &boot_kmem_cache_node;
 	kmem_cache = &boot_kmem_cache;
@@ -8659,24 +8667,30 @@ void __init kmem_cache_init(void)
 
 	/* Able to allocate the per node structures */
 	slab_state = PARTIAL;
+	J716F_SLUB_MARK("NODE END");
 
 	create_boot_cache(kmem_cache, "kmem_cache",
 			offsetof(struct kmem_cache, node) +
 				nr_node_ids * sizeof(struct kmem_cache_node *),
 			SLAB_HWCACHE_ALIGN | SLAB_NO_OBJ_EXT, 0, 0);
+	J716F_SLUB_MARK("CACHE END");
 
 	kmem_cache = bootstrap(&boot_kmem_cache);
 	kmem_cache_node = bootstrap(&boot_kmem_cache_node);
+	J716F_SLUB_MARK("BOOT END");
 
 	/* Now we can use the kmem_cache to allocate kmalloc slabs */
 	setup_kmalloc_cache_index_table();
 	create_kmalloc_caches();
+	J716F_SLUB_MARK("KMALLOC END");
 
 	/* Setup random freelists for each cache */
 	init_freelist_randomization();
+	J716F_SLUB_MARK("RSEQ END");
 
 	cpuhp_setup_state_nocalls(CPUHP_SLUB_DEAD, "slub:dead", NULL,
 				  slub_cpu_dead);
+	J716F_SLUB_MARK("CPUHOT END");
 
 	pr_info("SLUB: HWalign=%d, Order=%u-%u, MinObjects=%u, CPUs=%u, Nodes=%u\n",
 		cache_line_size(),
