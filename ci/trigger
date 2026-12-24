@@ -1,1 +1,1 @@
-run 12: revert INIT_STACK_ALL_ZERO, keep page=NULL fix
+run 13: keep screen logs - DRM_MSM off, simpledrm+fbcon on
