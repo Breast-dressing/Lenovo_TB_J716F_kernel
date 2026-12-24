@@ -341,6 +341,17 @@ config J716F_EARLY_DISPLAY_DIAG
 	  early boot hang happens when no serial or pstore log is available.
 	  Leave this disabled for normal builds.
 
+config J716F_ENTRY_RESET_BEACON
+	bool "Lenovo TB-J716F PSCI reset beacon at the arm64 entry point"
+	depends on SM8250_FDT_HANDOFF
+	help
+	  Diagnostic only. Issue a raw PSCI SYSTEM_RESET SMC at primary_entry,
+	  before MMU, stack or display setup. If stock ABL actually starts this
+	  Image and firmware accepts the smc conduit, the device reboot-loops,
+	  proving kernel execution independent of any framebuffer or console.
+	  If the SMC returns instead, boot continues normally. Leave disabled
+	  for normal builds.
+
 config ARCH_REALTEK
 	bool "Realtek Platforms"
 	select RESET_CONTROLLER
