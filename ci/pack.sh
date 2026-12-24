@@ -7,6 +7,7 @@ CI_DIR="${CI_DIR:-$ROOT}"
 CORE_RUN_ID="${CORE_RUN_ID:-}"
 SHELL_RELEASE_ID="${SHELL_RELEASE_ID:-}"
 CMDLINE_PREFIX="${CMDLINE_PREFIX:-}"
+CMDLINE_DROP="${CMDLINE_DROP:-}"
 if [ -z "$CORE_RUN_ID" ] && [ -f "$CI_DIR/ci/pack-args" ]; then
   # shellcheck disable=SC1091
   . "$CI_DIR/ci/pack-args"
@@ -67,6 +68,12 @@ fi
 
 mkdir -p out/boot
 pack_args=()
+if [ -n "$CMDLINE_DROP" ]; then
+  read -r -a drop_prefixes <<< "$CMDLINE_DROP"
+  for prefix in "${drop_prefixes[@]}"; do
+    pack_args+=(--drop-cmdline-prefix "$prefix")
+  done
+fi
 if [ -n "$CMDLINE_PREFIX" ]; then
   pack_args+=(--prepend-cmdline "$CMDLINE_PREFIX")
 fi
@@ -89,6 +96,7 @@ boot_sha256="$(cut -d' ' -f1 out/boot/SHA256SUMS)"
   echo "shell_release_id=$SHELL_RELEASE_ID"
   echo "shell_sha256=$SHELL_SHA256"
   echo "cmdline_prefix=$CMDLINE_PREFIX"
+  echo "cmdline_drop=$CMDLINE_DROP"
   echo "kernel_image_sha256=$kernel_sha256"
   echo "boot_sha256=$boot_sha256"
 } > out/boot/BUILD-INFO.txt
