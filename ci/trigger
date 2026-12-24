@@ -1,1 +1,1 @@
-run 3: screen boot logs (VT/fbcon/simpledrm), target 317ba24
+run 4: early framebuffer boot markers, target c3332ed
