@@ -1,5 +1,9 @@
 name: J716F 6.18 boot pack
 on:
+  push:
+    branches: [ci-j716f]
+    paths:
+      - 'ci/pack-trigger'
   workflow_dispatch:
     inputs:
       core_run_id:
