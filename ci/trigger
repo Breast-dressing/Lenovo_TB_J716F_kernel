@@ -1,1 +1,1 @@
-run 5: entry PSCI reset beacon, target 50cecdcf
+run 6: clean debug config, no entry reset beacon, target 8f08365
