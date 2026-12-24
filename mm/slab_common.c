@@ -34,6 +34,13 @@
 #include "internal.h"
 #include "slab.h"
 
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <asm/j716f-early-display.h>
+#define J716F_SLAB_MARK(text)	j716f_early_display_mark(text)
+#else
+#define J716F_SLAB_MARK(text)	do { } while (0)
+#endif
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/kmem.h>
 #undef CREATE_TRACE_POINTS
@@ -1014,14 +1021,17 @@ void __init create_kmalloc_caches(void)
 #ifdef CONFIG_RANDOM_KMALLOC_CACHES
 	random_kmalloc_seed = get_random_u64();
 #endif
+	J716F_SLAB_MARK("KLOOP END");
 
 	/* Kmalloc array is now usable */
 	slab_state = UP;
 
-	if (IS_ENABLED(CONFIG_SLAB_BUCKETS))
+	if (IS_ENABLED(CONFIG_SLAB_BUCKETS)) {
 		kmem_buckets_cache = kmem_cache_create("kmalloc_buckets",
 						       sizeof(kmem_buckets),
 						       0, SLAB_NO_MERGE, NULL);
+		J716F_SLAB_MARK("BUCKET END");
+	}
 }
 
 /**
