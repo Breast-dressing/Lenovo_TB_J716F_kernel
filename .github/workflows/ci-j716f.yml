@@ -33,7 +33,7 @@ jobs:
         if: failure()
         run: |
           set -euo pipefail
-          tail -n 5000 /tmp/job.log > /tmp/job-tail.log 2>/dev/null || true
+          tail -n 120 /tmp/job.log > /tmp/job-tail.log 2>/dev/null || true
           cd target
           git checkout -f -B ci-report-j716f HEAD
           mkdir -p reports
