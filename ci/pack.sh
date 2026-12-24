@@ -6,6 +6,7 @@ REPO_DIR="${REPO_DIR:-$ROOT/target}"
 CI_DIR="${CI_DIR:-$ROOT}"
 CORE_RUN_ID="${CORE_RUN_ID:-}"
 SHELL_RELEASE_ID="${SHELL_RELEASE_ID:-}"
+CMDLINE_PREFIX="${CMDLINE_PREFIX:-}"
 if [ -z "$CORE_RUN_ID" ] && [ -f "$CI_DIR/ci/pack-args" ]; then
   # shellcheck disable=SC1091
   . "$CI_DIR/ci/pack-args"
@@ -65,9 +66,14 @@ if [ -z "$image" ]; then
 fi
 
 mkdir -p out/boot
+pack_args=()
+if [ -n "$CMDLINE_PREFIX" ]; then
+  pack_args+=(--prepend-cmdline "$CMDLINE_PREFIX")
+fi
 python3 tools/sm8250/pack_j716f_boot.py \
   --shell-dir /tmp/j716f-shell/j716f-stock-boot-shell \
   --kernel-image "$image" \
+  "${pack_args[@]}" \
   --out out/boot/j716f-61870-boot.img
 test "$(stat -c%s out/boot/j716f-61870-boot.img)" = 100663296
 
@@ -82,6 +88,7 @@ boot_sha256="$(cut -d' ' -f1 out/boot/SHA256SUMS)"
   echo "core_run_id=$CORE_RUN_ID"
   echo "shell_release_id=$SHELL_RELEASE_ID"
   echo "shell_sha256=$SHELL_SHA256"
+  echo "cmdline_prefix=$CMDLINE_PREFIX"
   echo "kernel_image_sha256=$kernel_sha256"
   echo "boot_sha256=$boot_sha256"
 } > out/boot/BUILD-INFO.txt
