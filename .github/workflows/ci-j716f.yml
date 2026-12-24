@@ -18,7 +18,7 @@ jobs:
         with:
           ref: ci-j716f
           persist-credentials: false
-      - name: Checkout C716F target
+      - name: Checkout J716F target
         uses: actions/checkout@v4
         with:
           ref: j716f-6.18.70
@@ -37,10 +37,10 @@ jobs:
           cd target
           git checkout -f -B ci-report-j716f HEAD
           mkdir -p reports
-          cp /tmp/job-tail.log reports/job.log || true
+          cp /tmp/job-tail.log reports/job.txt || true
           printf '%s\n' "$(date -u +%FT%TZ) job failure; run=${GITHUB_RUN_ID}; target=$(git rev-parse HEAD)" > reports/README.txt
           git config user.name 'j716f-ci'
           git config user.email 'ci@j716f.local'
-          git add reports
+          git add -f reports/job.txt reports/README.txt
           git commit -m 'ci: record j716f 6.18 job failure'
           git push --force origin HEAD:refs/heads/ci-report-j716f
