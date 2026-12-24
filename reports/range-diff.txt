@@ -1,0 +1,127 @@
+ 1:  a95af4d20c =  1:  d17ce4dc2d docs: add README.md, CONTRIBUTING.md, and .gitignore
+ 2:  760816c213 =  2:  a21e37add7 build: sm8250: add multi-device OplusKernelEnvConfig.mk, boards/, and build.sh
+ 3:  2b6b5b9fe3 =  3:  cdb52a7120 tools: sm8250: add multi-DTB table generator, Boot v2 packer, and DLKM packager
+ 4:  c7fda6d2f9 =  4:  45edcbb4c8 arm64: sm8250: add multi-DTB embedded mainline FDT handoff for stock ABL
+ 5:  3f0112b92a =  5:  498a87dff6 firmware/soc: qcom: add SM8250 TZ wrapped-key ICE, socinfo hw_platform, and firmware paths
+ 6:  d84cbe22be =  6:  65367846ab scsi/f2fs: add legacy UFS_IOCTL_QUERY for RPMB and ColorOS 48B F2FS inode compat
+ 7:  93add8aa9f =  7:  70fcbf5c9b selinux: add legacy vendor firmware_load, battery sysfs, and panel0-backlight compat
+ 8:  aecc1cbe15 =  8:  cd3d0483dd staging: android: ion: port ION with SM8250 Kona heap IDs (19/25/26/27)
+ 9:  908433e762 =  9:  87e63266e7 firmware: qcom: port legacy QSEECom and SHM bridge for SM8250
+10:  6f7422af1f = 10:  eaaa043475 misc: oplus: port oplus_kmsg_wb and oplus_manifest for multi-device SM8250
+11:  b1f456ecca = 11:  3b8591a284 gpu: qcom-kgsl: import upstream-compatible KGSL driver
+12:  9279c3bf96 = 12:  29ac07b88b gpu: qcom-kgsl: add SM8250 Adreno 650v2/v3 GMU, perfctr guard, and PM fixes
+13:  1dbf2e75d4 = 13:  502547b0af soc: qcom: ubwc: select SM8250 LPDDR4X HBB=15 dynamically via ddr_device_type
+14:  6831577c06 = 14:  fae363d5f0 drm/msm: add SM8250 ColorOS SDM capabilities, fence sync, and 120 Hz DSI/7nm PHY fixes
+15:  61c7925387 = 15:  92019ce8f7 drm/msm/dpu1: support PLANE_CUST skipping and dual-LM HW color-fill dim layer
+16:  c2175f4fbb = 16:  053d58fb6e drm/panel: add OPLUS display/OFP ioctl bridge and Samsung AMB655X driver
+17:  358f492802 = 17:  ffe8168aa6 media/modules: add V4L2 compat quirk and out-of-tree SM8250 msm-vidc DLKM
+18:  ac78f72f7f = 18:  d45c2380c0 remoteproc/qrtr/pdr: add SM8250 deferred DSP boot, QRTR lock fix, and ALSA SSR deadlock guard
+19:  9144f16cfe ! 19:  9a3e896094 misc: fastrpc: add SM8250 QTI legacy compat ABI, VMID guard, and freezer context recovery
+    @@ drivers/misc/fastrpc.c: static int fastrpc_rpmsg_probe(struct rpmsg_device *rpde
+      		misc_deregister(&data->fdevice->miscdev);
+      	if (data->secure_fdevice)
+     @@ drivers/misc/fastrpc.c: static void fastrpc_notify_users(struct fastrpc_user *user)
+    + 	list_for_each_entry(ctx, &user->pending, node) {
+      		ctx->retval = -EPIPE;
+      		complete(&ctx->work);
+    - 	}
+    +-		/*
+    +-		 * fastrpc_invoke_send() took a second reference for the
+    +-		 * DSP response that will now never arrive since the
+    +-		 * channel is gone; schedule the matching put the same
+    +-		 * way a real response would via fastrpc_rpmsg_callback().
+    +-		 */
+    +-		schedule_work(&ctx->put_work);
+    ++	}
+     +	list_for_each_entry(ctx, &user->interrupted, node) {
+     +		ctx->retval = -EPIPE;
+     +		complete(&ctx->work);
+    -+	}
+    + 	}
+      	spin_unlock(&user->lock);
+      }
+    - 
+     @@ drivers/misc/fastrpc.c: static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
+      	struct fastrpc_user *user;
+      	unsigned long flags;
+      
+    +-	if (cctx->fdevice)
+    +-		misc_deregister(&cctx->fdevice->miscdev);
+    +-
+    +-	if (cctx->secure_fdevice)
+    +-		misc_deregister(&cctx->secure_fdevice->miscdev);
+     +	if (cctx->domain_id >= 0 && cctx->domain_id < SM8250_FASTRPC_MAX_DOMAINS) {
+     +		guard(mutex)(&sm8250_cctx_lock);
+     +		if (sm8250_fastrpc_cctx[cctx->domain_id] == cctx)
+     +			sm8250_fastrpc_cctx[cctx->domain_id] = NULL;
+     +	}
+    -+
+    + 
+      	/* No invocations past this point */
+      	spin_lock_irqsave(&cctx->lock, flags);
+    - 	cctx->rpdev = NULL;
+     @@ drivers/misc/fastrpc.c: static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
+      		fastrpc_notify_users(user);
+      	spin_unlock_irqrestore(&cctx->lock, flags);
+      
+     +	fastrpc_unregister_legacy_devs(cctx);
+     +
+    - 	if (cctx->fdevice)
+    - 		misc_deregister(&cctx->fdevice->miscdev);
+    ++	if (cctx->fdevice)
+    ++		misc_deregister(&cctx->fdevice->miscdev);
+    ++
+    ++	if (cctx->secure_fdevice)
+    ++		misc_deregister(&cctx->secure_fdevice->miscdev);
+    ++
+    + 	list_for_each_entry_safe(buf, b, &cctx->invoke_interrupted_mmaps, node)
+    + 		list_del(&buf->node);
+      
+     @@ drivers/misc/fastrpc.c: static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
+      				&cctx->remote_heap_addr, cctx->remote_heap_size, err);
+20:  6215f05378 = 20:  eff9eb629e ASoC: qcom: sm8250: enable QDSP6/WCD938x soundcard, PCM IDs, and ADSP readiness guards
+21:  2f067f7454 = 21:  e180567cdf wifi/bluetooth: sm8250: enable built-in QCA6390 ath11k Wi-Fi 6, /dev/btpower, and HS-UART
+22:  dba69ceb34 = 22:  7620baa49a misc: sm8250_ssc: add project-driven SMEM_SENSOR and /dev/sensors bridge
+23:  18ed7071f0 = 23:  02784f678b input/power: add Synaptics S3908 TCM on-cell touch and BQ28Z610 battery gauge support
+24:  af271fdd98 = 24:  de8bcc14de misc: oplus: add Goodix optical fingerprint, SN100T NFC, and dual-Hall tri_state_key
+25:  81a1158a57 = 25:  c7a1d99893 arm64: dts: qcom: add SM8250 OPLUS common DTSI and OnePlus 8T (kebab, 19805) DTS
+26:  96995e2d73 = 26:  beb735ab17 arm64: configs: add unified sm8250_618.fragment and debug overlay
+27:  a5a1376b6e = 27:  011372870e docs: add Credits and Acknowledgements for all reference repositories
+28:  51725e006b = 28:  06b2745dd5 drm/panel: amb655x: include drm/drm_crtc.h for adjusted_mode lookup
+29:  9db88fc9cc = 29:  44120d3fad arm64: dts: sm8250: adopt project-ID DTB naming (sm8250-oplus-<id>.dts)
+30:  a8c7ce389b = 30:  3fc9f5d2e7 build/configs: sm8250: silence bindgen CLANG_PATH and duplicate PDR config warnings
+31:  73c67a536d = 31:  b1a94ed3ed build: sm8250: populate Module.symvers from vmlinux.symvers for external modules
+32:  aa8517e718 = 32:  120ed92db7 build: sm8250: run modules_prepare for external DLKM linking
+33:  c3d09f5514 = 33:  38abfd0899 tools: sm8250: fix Boot v2 struct format (IQIIQ, 1660B) in pack_boot.py
+34:  3f3f871015 = 34:  0cdc76c6c0 arm64: configs: sm8250: enable CONFIG_LOCALVERSION_AUTO for git hash suffix
+35:  ec1ea61d04 = 35:  d1e6ad5044 ASoC: qcom: sm8250: add TFA98xx-v6 SmartPA, WCD938x Type-C mux, and Q6ASM S24_3LE/LL
+36:  bdc2c25fb4 = 36:  a2d22f985a arm64: dts: qcom: sm8250: add OnePlus GPIO7 volume-down key and scope TERT_MI2S link
+37:  a860d02475 = 37:  f22a69f95e arm64: dts: qcom: sm8250: hoist shared NFC, audio, keys, FP, and gauge to oplus-common
+38:  c901b291a6 = 38:  d9bed06f1b misc: sm8250_ssc: register OPPO Find X3 (20061) SMEM_SENSOR table
+39:  7cfd7f59cc = 39:  17eaf2a9d4 arm64: dts: qcom: add OPPO Find X3 (20061) Linux 6.18 DTS and enable dual-DTB handoff
+40:  efc270b5b4 = 40:  258316b694 misc: aw8697: add SM8250 Linux 6.18 AW8697 linear haptics driver
+41:  f67851ef3a = 41:  b574603874 arm64: dts: qcom: sm8250: wire AW8697 linear haptics on 19805 and 20061
+42:  4e8460f4a5 = 42:  5a9ce9d112 drm/msm/dsi: support per-panel SM8250 bit clock and 1.372G 7nm PHY timings
+43:  0daabc5fdc = 43:  4329c5b1d5 drm/panel: add Samsung S6E3HC3 driver and wire OPPO Find X3 (20061)
+44:  98f2d76ecc = 44:  c660bb07ca power: supply: sm8250: add 2S charging stack and PM8150B/TCPM PSY bridge
+45:  b1d15315fb = 45:  8811eb239e arm64: dts: qcom: sm8250: enable PM8150B Type-C/PD, USB 3.0 DRD, and 2S charging in oplus-common
+46:  9ac1ba4f0c = 46:  279d79c500 power/dts: sm8250: add RK826 65W SuperVOOC driver and 19805/20061 DT nodes
+47:  76e1cb783e = 47:  0fdee0ec8f wifi: ath11k/mac80211: expose p2p0 interface and change_interface on SM8250
+48:  e8c1c5356d = 48:  7f9b480b0a power: supply: oplus_charging: wait for APSD settle before reporting USB/SDP
+49:  f75475e5d2 = 49:  fa209fbd84 gitignore/docs: ignore PORTING_PLAN.md and drop dead README link
+50:  3065ef9079 = 50:  88de29ce4b media: msm_vidc: release the dma-buf and mapping on smem error paths
+51:  dcc7e8721d = 51:  6f7a690352 misc/power: sm8250: add PMX55 PON reset, sysmon fix, and SDX55M ESOC stack
+52:  6b4b64ce3f = 52:  08afe20e9d bus/net: sm8250: add external SDX55M MHI PCI, UCI, satellite, MHI-net, and QMAP rmnet_ctl
+53:  48a11519a3 = 53:  a3afbb335f selinux/net/scsi: add SM8250 legacy netlink_xperm, genl group 31, and sync sd probe
+54:  9ab5ad7384 = 54:  5b0f494a50 ASoC: qcom: sm8250: add q6voice MHI driver and fix native MSM_DMIC capture
+55:  613ff30d86 = 55:  8f8b25c29c media/leds: sm8250: enable CAMCC pm_runtime, PM8008 init, and QPNP flash LED v2
+56:  44bde0644c = 56:  f16c7c5cf2 modules/camera: add out-of-tree SM8250 Spectra camera.ko DLKM for Linux 6.18
+57:  43ef6d5724 = 57:  7aaf001a83 arm64: dts/configs: sm8250: wire SDX55M modem, q6voice/DMIC, and Spectra camera
+58:  4ac101eb12 = 58:  84c81b12a4 arm64: dts: qcom: add OPPO Find X3 (20061) PM8008, flash, and camera DTSI
+59:  c37d5bf980 = 59:  0ce4b14f4f clk: qcom: sm8250: fix CAMCC GDSC parents and add VIDEO_CC_MVS1_CLK for CVP
+60:  823563d580 = 60:  d088474cac iommu/arm-smmu: add SM8250 CVP secure pagetables, aperture, and camera CB reserved regions
+61:  cc6ca50d1e = 61:  8d026f0ce0 media: msm: synx: port SM8250 global synx driver to Linux 6.18
+62:  b230bebf26 = 62:  5c36b7750a media: msm: cvp: port SM8250 CVP driver to Linux 6.18 with SSR reset/power-off and IRQ balance
+63:  5fd8a588fa = 63:  751ac12195 modules/camera: fix synx include path, VFE cmd handling, and OIS CAM_FLUSH_REQ
+64:  81d890a5f7 = 64:  9c7c48b0f7 arm64: dts/configs: sm8250: wire shared CVP node and enable SYNX/CVP
+65:  7109f8169c = 65:  30f711bf2e docs: README: update SM8250 6.18 subsystem status and build guide

@@ -1,0 +1,5 @@
+ERROR rc=1 command=git rebase --empty=keep --onto android17-6.18.70 "$DONOR_BASE" > /tmp/rebase.log 2>&1
+rebase_head=30f711bf2e86daf05e50e320990dbcbe4b144edd
+old_board_commits=66
+new_board_commits=65
+report_tree_head=30f711bf2e86daf05e50e320990dbcbe4b144edd
