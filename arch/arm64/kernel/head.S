@@ -83,6 +83,33 @@
 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
 	 */
 SYM_CODE_START(primary_entry)
+#ifdef CONFIG_J716F_ENTRY_RESET_BEACON
+	/*
+	 * Diagnostic-only boot beacon: ask PSCI to reset the SoC at the
+	 * earliest instruction reached from this Image, before any MMU,
+	 * stack or display setup.  A reset loop proves the bootloader
+	 * started the Image.  If the SMC returns, preserve the boot
+	 * argument registers and continue normal entry.
+	 */
+	mov	x19, x0
+	mov	x20, x1
+	mov	x21, x2
+	mov	x22, x3
+	movz	x0, #0x0009
+	movk	x0, #0x8400, lsl #16	// PSCI_0_2_FN_SYSTEM_RESET
+	mov	x1, xzr
+	mov	x2, xzr
+	mov	x3, xzr
+	mov	x4, xzr
+	mov	x5, xzr
+	mov	x6, xzr
+	mov	x7, xzr
+	smc	#0
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, x21
+	mov	x3, x22
+#endif
 	bl	record_mmu_state
 	bl	preserve_boot_args
 
