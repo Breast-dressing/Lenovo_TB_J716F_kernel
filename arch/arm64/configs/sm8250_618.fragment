@@ -178,7 +178,9 @@ CONFIG_DRM_KMS_HELPER=y
 CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_DRM_DISPLAY_HELPER=y
 CONFIG_DRM_DISPLAY_DSC_HELPER=y
-CONFIG_DRM_MSM=y
+# Diagnostic boot13: keep DRM_MSM off so it cannot remove the simple-framebuffer
+# or blank the panel while we capture logs with simpledrm + fbcon.
+# CONFIG_DRM_MSM is not set
 CONFIG_DRM_MSM_KMS=y
 CONFIG_DRM_MSM_KMS_FBDEV=y
 CONFIG_DRM_MSM_MDSS=y
