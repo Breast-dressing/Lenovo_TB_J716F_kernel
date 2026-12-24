@@ -19,6 +19,10 @@ if [ "$head_sha" != "$EXPECTED_BASE" ]; then
   exit 1
 fi
 
+gzip -dc "$CI_DIR/ci/patches/04-j716f-adsp-heap.patch.gz" > /tmp/04.patch
+git am --3way /tmp/04.patch
+git push origin HEAD:refs/heads/j716f-6.18.70
+
 source "$CI_DIR/ci/setup.sh"
 OPLUS_TARGET=j716f BUILD_MODE=fast ./build.sh dtb --single
 ls -lh out/core/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
