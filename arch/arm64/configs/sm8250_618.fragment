@@ -28,8 +28,9 @@ CONFIG_OPLUS_MANIFEST=y
 # CONFIG_ARM64_BTI_KERNEL is not set
 # CONFIG_SHADOW_CALL_STACK is not set
 # CONFIG_MEM_ALLOC_PROFILING is not set
-# CONFIG_INIT_STACK_ALL_ZERO is not set
-CONFIG_INIT_STACK_NONE=y
+# Uninitialized locals reachable through Android vendor hooks (for example
+# __alloc_frozen_pages_noprof's page) rely on GKI's zero stack auto-init.
+CONFIG_INIT_STACK_ALL_ZERO=y
 
 # Qualcomm SM8250 core SoC infrastructure (built-in for module-free Phase 0)
 CONFIG_ARCH_QCOM=y
