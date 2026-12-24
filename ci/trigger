@@ -1,1 +1,1 @@
-run 4: early framebuffer boot markers, target c3332ed
+run 5: entry PSCI reset beacon, target 50cecdcf
