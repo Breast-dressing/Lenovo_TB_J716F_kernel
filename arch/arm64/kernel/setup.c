@@ -210,6 +210,187 @@ void __init j716f_early_display_panic_unregister(void)
 	atomic_notifier_chain_unregister(&panic_notifier_list,
 					 &j716f_early_display_panic_nb);
 }
+
+#define J716F_EARLY_LOG_BAND_ROWS	16U
+#define J716F_EARLY_LOG_BAND_BYTES	(J716F_EARLY_LOG_BAND_ROWS * J716F_EARLY_FB_STRIDE)
+#define J716F_EARLY_LOG_SHIFT		(J716F_EARLY_LOG_ROWS / 2U)
+
+static char j716f_log_buf[J716F_EARLY_LOG_ROWS][J716F_EARLY_LOG_COLS];
+static unsigned int j716f_log_row, j716f_log_col;
+static bool j716f_log_ready;
+static bool j716f_log_registered;
+
+static __init void j716f_log_draw_row(unsigned int row)
+{
+	unsigned int band, r, c, gx, gy, sx, sy;
+	unsigned int stride_pixels = J716F_EARLY_FB_STRIDE / sizeof(u32);
+
+	for (band = 0; band < 2; band++) {
+		phys_addr_t base = J716F_EARLY_FB_PHYS +
+			(phys_addr_t)(J716F_EARLY_LOG_TOP +
+				row * J716F_EARLY_LOG_CELL_HEIGHT +
+				band * J716F_EARLY_LOG_BAND_ROWS) *
+			J716F_EARLY_FB_STRIDE;
+		void *map = early_memremap(base, J716F_EARLY_LOG_BAND_BYTES);
+		volatile u32 *fb;
+
+		if (!map)
+			continue;
+		fb = map;
+		for (r = 0; r < J716F_EARLY_LOG_BAND_ROWS; r++)
+			for (c = 0; c < J716F_EARLY_FB_WIDTH; c++)
+				fb[r * stride_pixels + c] = J716F_EARLY_BG_COLOR;
+
+		for (c = 0; c < J716F_EARLY_LOG_COLS; c++) {
+			unsigned char ch = j716f_log_buf[row][c];
+			const u8 *glyph;
+
+			if (ch >= font_vga_8x16.charcount)
+				continue;
+			glyph = (const u8 *)font_vga_8x16.data +
+				(size_t)ch * J716F_EARLY_FONT_HEIGHT;
+			for (gy = 0; gy < J716F_EARLY_FONT_HEIGHT /
+					J716F_EARLY_LOG_SCALE; gy++) {
+				u8 bits = glyph[band * (J716F_EARLY_FONT_HEIGHT /
+					J716F_EARLY_LOG_SCALE) + gy];
+
+				for (gx = 0; gx < J716F_EARLY_FONT_WIDTH; gx++) {
+					if (!(bits & (0x80 >> gx)))
+						continue;
+					for (sy = 0; sy < J716F_EARLY_LOG_SCALE; sy++)
+						for (sx = 0; sx < J716F_EARLY_LOG_SCALE; sx++)
+							fb[(gy * J716F_EARLY_LOG_SCALE + sy) *
+							   stride_pixels +
+							   c * J716F_EARLY_LOG_CELL_WIDTH +
+							   gx * J716F_EARLY_LOG_SCALE + sx] =
+								J716F_EARLY_FG_COLOR;
+				}
+			}
+		}
+		dcache_clean_poc((unsigned long)map,
+				 (unsigned long)map + J716F_EARLY_LOG_BAND_BYTES);
+		early_memunmap(map, J716F_EARLY_LOG_BAND_BYTES);
+	}
+}
+
+static __init void j716f_log_scroll_buf(void)
+{
+	unsigned int r;
+
+	for (r = 0; r < J716F_EARLY_LOG_ROWS - J716F_EARLY_LOG_SHIFT; r++)
+		memmove(j716f_log_buf[r],
+			j716f_log_buf[r + J716F_EARLY_LOG_SHIFT],
+			J716F_EARLY_LOG_COLS);
+	for (; r < J716F_EARLY_LOG_ROWS; r++)
+		memset(j716f_log_buf[r], ' ', J716F_EARLY_LOG_COLS);
+	j716f_log_row = J716F_EARLY_LOG_ROWS - J716F_EARLY_LOG_SHIFT;
+	j716f_log_col = 0;
+}
+
+static __init void j716f_log_console_write(struct console *co, const char *s,
+					   unsigned int count)
+{
+	bool dirty[J716F_EARLY_LOG_ROWS] = { false };
+	bool redraw_all = false;
+	unsigned int i, r;
+
+	if (!j716f_log_ready)
+		return;
+
+	for (i = 0; i < count; i++) {
+		unsigned char ch = s[i];
+
+		if (ch == '\n') {
+			dirty[j716f_log_row] = true;
+			j716f_log_row++;
+			j716f_log_col = 0;
+			if (j716f_log_row >= J716F_EARLY_LOG_ROWS) {
+				j716f_log_scroll_buf();
+				redraw_all = true;
+			}
+		} else if (ch == '\r') {
+			j716f_log_col = 0;
+		} else if (ch == '\t') {
+			dirty[j716f_log_row] = true;
+			do {
+				j716f_log_buf[j716f_log_row][j716f_log_col] = ' ';
+				j716f_log_col++;
+				if (j716f_log_col >= J716F_EARLY_LOG_COLS) {
+					j716f_log_col = 0;
+					j716f_log_row++;
+					if (j716f_log_row >= J716F_EARLY_LOG_ROWS) {
+						j716f_log_scroll_buf();
+						redraw_all = true;
+					}
+				}
+			} while (j716f_log_col & 7U);
+		} else if (ch >= 32 && ch < 127) {
+			j716f_log_buf[j716f_log_row][j716f_log_col] = ch;
+			dirty[j716f_log_row] = true;
+			j716f_log_col++;
+			if (j716f_log_col >= J716F_EARLY_LOG_COLS) {
+				j716f_log_col = 0;
+				j716f_log_row++;
+				if (j716f_log_row >= J716F_EARLY_LOG_ROWS) {
+					j716f_log_scroll_buf();
+					redraw_all = true;
+				}
+			}
+		}
+	}
+
+	if (redraw_all) {
+		for (r = 0; r < J716F_EARLY_LOG_ROWS; r++)
+			j716f_log_draw_row(r);
+	} else {
+		for (r = 0; r < J716F_EARLY_LOG_ROWS; r++)
+			if (dirty[r])
+				j716f_log_draw_row(r);
+	}
+}
+
+static struct console j716f_log_console __initdata = {
+	.name = "j716f_fb",
+	.write = j716f_log_console_write,
+	.flags = CON_PRINTBUFFER | CON_BOOT,
+	.index = -1,
+};
+
+void __init j716f_early_console_register(void)
+{
+	unsigned int r;
+
+	if (j716f_log_ready)
+		return;
+	for (r = 0; r < J716F_EARLY_LOG_ROWS; r++)
+		memset(j716f_log_buf[r], ' ', J716F_EARLY_LOG_COLS);
+	j716f_log_row = 0;
+	j716f_log_col = 0;
+	j716f_early_single_line = true;
+	j716f_log_ready = true;
+	for (r = 0; r < J716F_EARLY_LOG_ROWS; r++)
+		j716f_log_draw_row(r);
+	register_console(&j716f_log_console);
+	j716f_log_registered = true;
+	pr_info("j716f: early framebuffer log console ready\n");
+}
+
+void __init j716f_early_console_unregister(void)
+{
+	if (!j716f_log_registered)
+		return;
+	if (console_is_registered(&j716f_log_console))
+		unregister_console(&j716f_log_console);
+	j716f_log_registered = false;
+	j716f_log_ready = false;
+}
+
+static int __init j716f_early_console_cleanup(void)
+{
+	j716f_early_console_unregister();
+	return 0;
+}
+late_initcall(j716f_early_console_cleanup);
 #endif
 
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
@@ -368,6 +549,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_fixmap_init();
 	early_ioremap_init();
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_console_register();
 	j716f_early_display_panic_register();
 	j716f_early_display_line("J716F 6.18.70");
 #endif
