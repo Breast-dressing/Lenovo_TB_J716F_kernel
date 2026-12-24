@@ -1,0 +1,12 @@
+arm64: dts: qcom: add Lenovo Xiaoxin Pad Pro 2021 (J716F)
+
+Hardware description from the independent J716F Linux 7.4 port
+(windows0041/J716F-ubuntu, commit 59a38b00bbcad352ae6ea0db3163268551f17a5f,
+kernel/linux-7.4-rc2/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts,
+sha256 df6f60dd53212cee3374c285148a0259b35ec0a1d08a5133185dea06f189cca6).
+The original GPL-2.0-only copyright header is retained.
+
+This 6.18 integration adds the project key used by the unified SM8250
+registry and the Lenovo hardware-info marker understood by the stock
+ABL FDT handoff. It does not use code or DTBs from the frozen
+j716f-6.18.68-ack branch.
