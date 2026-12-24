@@ -8,6 +8,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/of.h>
 
 #include "dsi_phy.h"
 #include "dsi.xml.h"
@@ -413,7 +414,8 @@ static void dsi_pll_disable_pll_bias(struct dsi_pll_7nm *pll)
 	} /* else: == 0 */
 
 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
-	data &= ~DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
+	data &= ~(DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
+		  DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB);
 	writel(0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
 	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
@@ -433,7 +435,8 @@ static void dsi_pll_enable_pll_bias(struct dsi_pll_7nm *pll)
 	}
 
 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
-	data |= DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
+	data |= DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
+		DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
 
 	writel(0xc0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
@@ -502,6 +505,33 @@ static int dsi_pll_7nm_vco_prepare(struct clk_hw *hw)
 
 	/* Start PLL */
 	writel(BIT(0), pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
+
+	/*
+	 * Mirror the master's post-dividers onto the bonded slave.
+	 *
+	 * CLK_CFG0 holds bit_clk_div (bits 0-3) and pix_clk_div (bits 4-7).
+	 * It is written in exactly one place -- dsi_pll_cmn_clk_cfg0_write() --
+	 * which is only reachable from dsi_7nm_pll_restore_state(), and that
+	 * requires phy->state_saved, which save_pll_state() only sets for the
+	 * master PHY (dsi_mgr_bridge_post_disable()). On a fresh enable the
+	 * slave therefore keeps its reset dividers, so copy just the divider
+	 * fields across from the master.
+	 */
+	if (pll_7nm->slave) {
+		const u32 div_mask =
+			DSI_7nm_PHY_CMN_CLK_CFG0_DIV_CTRL_3_0__MASK |
+			DSI_7nm_PHY_CMN_CLK_CFG0_DIV_CTRL_7_4__MASK;
+		void __iomem *mbase = pll_7nm->phy->base;
+		void __iomem *sbase = pll_7nm->slave->phy->base;
+		u32 m = readl(mbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+		u32 s = readl(sbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+
+		if ((m & div_mask) != (s & div_mask)) {
+			writel((s & ~div_mask) | (m & div_mask),
+			       sbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+			wmb();
+		}
+	}
 
 	/*
 	 * ensure all PLL configurations are written prior to checking
@@ -877,6 +907,20 @@ static int dsi_pll_7nm_init(struct msm_dsi_phy *phy)
 
 	pll_7nm->phy = phy;
 	phy->pll_data = pll_7nm;
+
+	/*
+	 * J716F's assigned DISPCC parents can prepare this PLL as soon as the
+	 * clock provider appears. Program a valid rate before registration:
+	 * reset-state dividers otherwise trigger PLL lock / zero-rate warnings.
+	 * Do not propagate clk_set_rate() into still-uninitialised children.
+	 * The host programs the panel's actual rate during enable.
+	 * Based on wanfanggreat/j716f-mainline-kernel phase-i.
+	 */
+	if (of_machine_is_compatible("lenovo,j716f")) {
+		phy->vco_hw = &pll_7nm->clk_hw;
+		dsi_pll_7nm_vco_set_rate(&pll_7nm->clk_hw,
+					 phy->cfg->min_pll_rate, VCO_REF_CLK_RATE);
+	}
 
 	ret = pll_7nm_register(pll_7nm, phy->provided_clocks->hws);
 	if (ret) {
@@ -1284,6 +1328,8 @@ static void dsi_7nm_phy_disable(struct msm_dsi_phy *phy)
 
 	spin_lock_irqsave(&pll->pll_enable_lock, flags);
 	pll->pll_enable_cnt = 0;
+	if (of_machine_is_compatible("lenovo,j716f"))
+		writel(0, phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
 	/* Turn off all PHY blocks */
 	writel(0x00, base + REG_DSI_7nm_PHY_CMN_CTRL_0);
 	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
