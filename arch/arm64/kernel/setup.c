@@ -171,7 +171,13 @@ static void __init smp_build_mpidr_hash(void)
 #include "sm8250-fdt-handoff.h"
 #endif
 #ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include <asm/j716f-early-display.h>
 #include "j716f-early-display.h"
+
+void __init j716f_early_display_mark(const char *text)
+{
+	j716f_early_display_line(text);
+}
 #endif
 
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
@@ -387,28 +393,49 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	/* Parse the ACPI tables for possible boot-time configuration */
 	acpi_boot_table_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("ACPI END");
+#endif
 
 	if (acpi_disabled)
 		unflatten_device_tree();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("TREE END");
+#endif
 
 	bootmem_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("BOOTMEM END");
+#endif
 
 	kasan_init();
 
 	request_standard_resources();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("STDRES END");
+#endif
 
 	early_ioremap_reset();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("RESET END");
+#endif
 
 	if (acpi_disabled)
 		psci_dt_init();
 	else
 		psci_acpi_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("PSCI END");
+#endif
 
 	arm64_rsi_init();
 
 	init_bootcpu_ops();
 	smp_init_cpus();
 	smp_build_mpidr_hash();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("CPUS END");
+#endif
 
 #ifdef CONFIG_ARM64_SW_TTBR0_PAN
 	/*
