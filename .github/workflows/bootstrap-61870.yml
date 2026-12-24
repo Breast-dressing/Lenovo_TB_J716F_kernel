@@ -30,21 +30,17 @@ jobs:
       - name: Fetch exact ACK 6.18.70 snapshot
         run: |
           set -euo pipefail
-          rm -rf /tmp/ack
-          git init /tmp/ack
-          git -C /tmp/ack remote add origin https://android.googlesource.com/kernel/common.git
-          git -C /tmp/ack fetch --depth=1 origin android17-6.18-lts
-          git -C /tmp/ack checkout -q FETCH_HEAD
-          test "$(git -C /tmp/ack rev-parse HEAD)" = "$ACK_SHA"
-          test "$(git -C /tmp/ack show HEAD:Makefile | sed -n 's/^SUBLEVEL = //p')" = "70"
-          git -C /tmp/ack show -s --format='%H%n%ad%n%s' --date=iso FETCH_HEAD
+          git remote add ack https://android.googlesource.com/kernel/common.git
+          git fetch --depth=1 ack android17-6.18-lts
+          test "$(git rev-parse FETCH_HEAD)" = "$ACK_SHA"
+          test "$(git show FETCH_HEAD:Makefile | sed -n 's/^SUBLEVEL = //p')" = "70"
+          git show -s --format='%H%n%ad%n%s' --date=iso FETCH_HEAD
+          echo "ACK_TREE=$(git rev-parse FETCH_HEAD^{tree})" >> "$GITHUB_ENV"
 
       - name: Create and push clean ACK 6.18.70 import branch
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
-          git fetch --no-tags /tmp/ack "$ACK_SHA"
-          ACK_TREE="$(git rev-parse FETCH_HEAD^{tree})"
           cat > /tmp/ack-import-msg <<'EOF'
           6.18: import Google Android Common Kernel android17-6.18-lts (Linux 6.18.70)
 
