@@ -158,6 +158,21 @@
 			console-size = <0x40000>;
 			pmsg-size = <0x20000>;
 		};
+
+		/*
+		 * Mainline sm8250.dtsi gained this dynamic reserved region after
+		 * the 6.18 release used as this port's base. J716F's fastrpc heap
+		 * override below must delete the shared-dma-pool compatible and
+		 * keep the pages out of the reusable pool to avoid handing
+		 * ADSP-owned XPU pages to userspace.
+		 */
+		adsp_rpc_remote_heap_mem: adsp-rpc-remote-heap {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+			no-map;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x800000>;
+		};
 	};
 
 	vph_pwr: regulator-vph-pwr {
