@@ -2,6 +2,9 @@ name: Bootstrap ACK 6.18.70 and OnePlus donor replay
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - bootstrap-61870
 
 permissions:
   contents: write
