@@ -170,6 +170,9 @@ static void __init smp_build_mpidr_hash(void)
 #ifdef CONFIG_SM8250_FDT_HANDOFF
 #include "sm8250-fdt-handoff.h"
 #endif
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+#include "j716f-early-display.h"
+#endif
 
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
@@ -195,8 +198,14 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 			scan_phys = __pa_symbol(sm8250_active_dtb);
 			pr_notice("SM8250_618_FDT: embedded handoff active (project=%u, size=%u)\n",
 				  project, fdt_totalsize(sm8250_active_dtb));
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+			j716f_early_display_status("FDT", 0);
+#endif
 		} else {
 			pr_warn("SM8250_618_FDT: keeping firmware FDT (libfdt %d)\n", ret);
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+			j716f_early_display_status("FDT", ret);
+#endif
 		}
 	}
 #endif
@@ -205,7 +214,13 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 	 * dt_virt is a fixmap address, hence __pa(dt_virt) can't be used.
 	 * Pass dt_phys directly.
 	 */
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("DT SCAN");
+#endif
 	if (!early_init_dt_scan(scan_fdt, scan_phys)) {
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+		j716f_early_display_line("DT FAIL");
+#endif
 		pr_crit("\n"
 			"Error: invalid device tree blob: PA=%pa, VA=%px, size=%d bytes\n"
 			"The dtb must be 8-byte aligned and must not exceed 2 MB in size.\n"
@@ -220,6 +235,9 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 		while (true)
 			cpu_relax();
 	}
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("DT OK");
+#endif
 
 	/* Early fixups are done, map the FDT as read-only now */
 	fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL_RO);
@@ -314,6 +332,9 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("J716F 6.18.70");
+#endif
 
 	setup_machine_fdt(__fdt_pointer);
 
@@ -358,6 +379,9 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	arm64_memblock_init();
 
 	paging_init();
+#ifdef CONFIG_J716F_EARLY_DISPLAY_DIAG
+	j716f_early_display_line("MEM OK");
+#endif
 
 	acpi_table_upgrade();
 
