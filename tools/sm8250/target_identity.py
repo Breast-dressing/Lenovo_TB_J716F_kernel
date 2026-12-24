@@ -35,7 +35,7 @@ def cmd_list(data):
         slots = "A/B" if info["ab_slots"] else "A-only"
         print(f"  {name:<8} {info['device_name']:<16} project={info['project_id']} "
               f"slots={slots:<6} part={info['partition']:<14} dtb={info['dtb_name']} [{status}]")
-    print("\nSM8250 family project registry (9 projects):")
+    print("\nSM8250 family project registry:")
     for pid, meta in data["family_projects"].items():
         print(f"  {pid}: {meta['device']} ({meta['codename']})")
 

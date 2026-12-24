@@ -8,12 +8,16 @@
  * switches to the kernel's embedded Linux 6.18 mainline DTB, copies those
  * runtime bootloader properties, and renames /soc@0 -> /soc and
  * usb@a600000 -> dwc3@a600000 so Android init/fstab/adbd paths stay intact.
+ * Lenovo J716F stock firmware has no oplus,dtsi_no; its Lenovo-only
+ * /soc/lenovo,hardware_info marker selects the J716F embedded DTB.
  */
 #ifndef __ASM_SM8250_FDT_HANDOFF_H
 #define __ASM_SM8250_FDT_HANDOFF_H
 
 #include <linux/libfdt.h>
 #include <linux/sizes.h>
+
+#define SM8250_J716F_PROJECT_ID 0x2010008U
 
 struct sm8250_dtb_entry {
 	u32 project_id;
@@ -243,9 +247,21 @@ static int __init sm8250_prepare_fdt(void *dst, size_t capacity,
 		return -FDT_ERR_BADVALUE;
 
 	stock_proj = fdt_getprop(stock, 0, "oplus,dtsi_no", &len);
-	if (!stock_proj || len != sizeof(*stock_proj))
-		return -FDT_ERR_BADVALUE;
-	proj_val = fdt32_ld(stock_proj);
+	if (stock_proj) {
+		if (len != sizeof(*stock_proj))
+			return -FDT_ERR_BADVALUE;
+		proj_val = fdt32_ld(stock_proj);
+	} else if (len == -FDT_ERR_NOTFOUND) {
+		int marker = fdt_path_offset(stock, "/soc/lenovo,hardware_info");
+
+		if (marker < 0 ||
+		    fdt_node_check_compatible(stock, marker,
+					      "lenovo,hardware_info"))
+			return -FDT_ERR_BADVALUE;
+		proj_val = SM8250_J716F_PROJECT_ID;
+	} else {
+		return len;
+	}
 
 	stage = sm8250_find_stage_dtb(proj_val, &stage_size);
 	if (!stage)

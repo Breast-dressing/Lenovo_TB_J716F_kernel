@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Lenovo Xiaoxin Pad Pro 2021 (TB-J716F, SM8250-AC, A/B)
+
+OPLUS_BOARD_NAME            ?= j716f
+OPLUS_PROJECT_ID            ?= 33619976
+OPLUS_AB_SLOTS              ?= 1
+OPLUS_DTB_NAME              ?= qcom/sm8250-lenovo-j716f.dtb
+OPLUS_KMSG_WB_PART          ?= none
+OPLUS_PANEL_FAMILY          ?= rm69380
+
+OPLUS_FEATURE_KMSG_WB       ?= no
+OPLUS_FEATURE_MSM_VIDC      ?= yes
+OPLUS_FEATURE_CAMERA        ?= yes
+OPLUS_FEATURE_TOUCH_SYNA    ?= no
+OPLUS_FEATURE_TOUCH_SEC     ?= no
+OPLUS_FEATURE_CHG_2S_65W    ?= no
+OPLUS_FEATURE_CHG_1S_30W    ?= no
+OPLUS_FEATURE_WIRELESS_CHG  ?= no
+OPLUS_FEATURE_TRI_STATE_KEY ?= no
+OPLUS_FEATURE_PM8008        ?= no
+OPLUS_FEATURE_SDX55M        ?= no
