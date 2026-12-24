@@ -41,21 +41,28 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
-          cat > /tmp/ack-import-msg <<'EOF'
-          6.18: import Google Android Common Kernel android17-6.18-lts (Linux 6.18.70)
-
-          Upstream: https://android.googlesource.com/kernel/common, branch android17-6.18-lts
-          Commit: 8591b9b10dc02509971fa67932853ada7342e29a
-          Date: 2026-12-22
-
-          Clean ACK snapshot; no J716F changes.
-          EOF
-          IMPORT="$(GIT_AUTHOR_NAME='j716f-ci' GIT_AUTHOR_EMAIL='ci@j716f.local' \
-            GIT_COMMITTER_NAME='j716f-ci' GIT_COMMITTER_EMAIL='ci@j716f.local' \
-            git commit-tree "$ACK_TREE" -F /tmp/ack-import-msg)"
-          test "$(git rev-parse "$IMPORT^{tree}")" = "$ACK_TREE"
-          git branch -f android17-6.18.70 "$IMPORT"
-          git push origin android17-6.18.70
+          if git show-ref --verify --quiet refs/remotes/origin/android17-6.18.70; then
+            IMPORT="$(git rev-parse refs/remotes/origin/android17-6.18.70)"
+            test "$(git rev-parse "$IMPORT^{tree}")" = "$ACK_TREE"
+            git branch -f android17-6.18.70 "$IMPORT"
+            echo "reused existing import branch $IMPORT"
+          else
+            {
+              printf '%s\n' '6.18: import Google Android Common Kernel android17-6.18-lts (Linux 6.18.70)'
+              printf '\n'
+              printf '%s\n' 'Upstream: https://android.googlesource.com/kernel/common, branch android17-6.18-lts'
+              printf '%s\n' 'Commit: 8591b9b10dc02509971fa67932853ada7342e29a'
+              printf '%s\n' 'Date: 2026-12-22'
+              printf '\n'
+              printf '%s\n' 'Clean ACK snapshot; no J716F changes.'
+            } > /tmp/ack-import-msg
+            IMPORT="$(GIT_AUTHOR_NAME='j716f-ci' GIT_AUTHOR_EMAIL='ci@j716f.local' \
+              GIT_COMMITTER_NAME='j716f-ci' GIT_COMMITTER_EMAIL='ci@j716f.local' \
+              git commit-tree "$ACK_TREE" -F /tmp/ack-import-msg)"
+            test "$(git rev-parse "$IMPORT^{tree}")" = "$ACK_TREE"
+            git branch -f android17-6.18.70 "$IMPORT"
+            git push origin android17-6.18.70
+          fi
           echo "IMPORT_COMMIT=$IMPORT" >> "$GITHUB_ENV"
 
       - name: Fetch verified OnePlus 8T donor history
@@ -82,6 +89,10 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             {
               echo "Rebase failed with rc=$rc"
+              echo "--- commit being replayed"
+              git log -1 --format='%H%n%an%n%ad%n%s' --date=iso REBASE_HEAD 2>&1 || true
+              echo "--- rebase position"
+              cat .git/rebase-merge/msgnum .git/rebase-merge/end 2>/dev/null || true
               echo "--- git status"
               git status
               echo "--- unmerged files"
@@ -120,6 +131,22 @@ jobs:
             /tmp/conflict-report.txt
             /tmp/rebase.log
           if-no-files-found: ignore
+
+      - name: Publish failure report branch
+        if: failure()
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git checkout -f -B replay-report-61870 refs/heads/bootstrap-61870
+          mkdir -p reports
+          cp /tmp/conflict-report.txt reports/conflict-report.txt 2>/dev/null || true
+          cp /tmp/rebase.log reports/rebase.log 2>/dev/null || true
+          printf '%s\n' "$(date -u +%FT%TZ) bootstrap failure report; run=${GITHUB_RUN_ID}" > reports/README.txt
+          git config user.name 'j716f-ci'
+          git config user.email 'ci@j716f.local'
+          git add reports
+          git commit -m 'ci: record 6.18.70 bootstrap failure'
+          git push --force origin HEAD:refs/heads/replay-report-61870
 
       - name: Job summary
         if: always()
