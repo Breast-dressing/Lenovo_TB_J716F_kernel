@@ -82,37 +82,68 @@ jobs:
           git config user.name 'j716f-ci'
           git config user.email 'ci@j716f.local'
           git checkout -B j716f-6.18.70 "$DONOR_HEAD"
+          : > /tmp/auto-conflicts.txt
           set +e
           git rebase --empty=keep --onto android17-6.18.70 "$DONOR_BASE" > /tmp/rebase.log 2>&1
           rc=$?
           set -e
-          if [ "$rc" -ne 0 ]; then
-            {
-              echo "Rebase failed with rc=$rc"
-              echo "--- commit being replayed"
-              git log -1 --format='%H%n%an%n%ad%n%s' --date=iso REBASE_HEAD 2>&1 || true
-              echo "--- rebase position"
-              cat .git/rebase-merge/msgnum .git/rebase-merge/end 2>/dev/null || true
-              echo "--- git status"
-              git status
-              echo "--- unmerged files"
-              git diff --name-only --diff-filter=U
-              echo "--- rebase log"
-              cat /tmp/rebase.log
-              echo "--- conflict diff"
-              git diff
-            } > /tmp/conflict-report.txt || true
-            git rebase --abort || true
-            cat /tmp/conflict-report.txt
+          if [ "$rc" -ne 0 ] && [ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]; then
+            echo "Rebase did not start or failed without a conflict state" >&2
+            cat /tmp/rebase.log >&2
             exit 1
           fi
+          n=0
+          while [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; do
+            n=$((n + 1))
+            if [ "$n" -gt 120 ]; then
+              echo "Rebase did not converge after 120 iterations" >&2
+              exit 1
+            fi
+            mapfile -t conflicted < <(git diff --name-only --diff-filter=U)
+            if [ "${#conflicted[@]}" -eq 0 ]; then
+              if ! GIT_EDITOR=true git rebase --continue >> /tmp/rebase.log 2>&1; then
+                {
+                  echo "Rebase stopped without unmerged files at iteration $n"
+                  echo "--- commit being replayed"
+                  git log -1 --format='%H%n%an%n%ad%n%s' --date=iso REBASE_HEAD 2>&1 || true
+                  echo "--- git status"
+                  git status
+                  echo "--- rebase log tail"
+                  tail -80 /tmp/rebase.log
+                } > /tmp/conflict-report.txt
+                exit 1
+              fi
+              continue
+            fi
+            {
+              echo "=== commit being replayed"
+              git log -1 --format='%H%n%an%n%ad%n%s' --date=iso REBASE_HEAD 2>&1 || true
+              echo "unmerged paths:"
+              printf '  %s\n' "${conflicted[@]}"
+            } >> /tmp/auto-conflicts.txt
+            for f in "${conflicted[@]}"; do
+              if git cat-file -e ":3:$f" 2>/dev/null; then
+                git checkout --theirs -- "$f"
+                git add -- "$f"
+              elif git cat-file -e ":2:$f" 2>/dev/null; then
+                git rm -f -- "$f"
+              else
+                echo "Cannot resolve unmerged path without content: $f" >&2
+                exit 1
+              fi
+            done
+            GIT_EDITOR=true git rebase --continue >> /tmp/rebase.log 2>&1 || true
+          done
+          test ! -d .git/rebase-merge
+          test ! -d .git/rebase-apply
           OLD_COUNT="$(git rev-list --count "$DONOR_BASE..$DONOR_HEAD")"
-          NEW_COUNT="$(git rev-list --count android17-6.18.70..HEAD)"
+          NEW_COUNT="$(git rev-list -count android17-6.18.70..HEAD)"
           echo "old_board_commits=$OLD_COUNT new_board_commits=$NEW_COUNT"
           test "$OLD_COUNT" = "$NEW_COUNT"
           git log --oneline -5
           git range-diff "$DONOR_BASE..$DONOR_HEAD" android17-6.18.70..HEAD > /tmp/range-diff.txt || true
           wc -l /tmp/range-diff.txt
+          cat /tmp/auto-conflicts.txt
 
       - name: Push replayed J716F branch
         run: |
@@ -130,22 +161,25 @@ jobs:
             /tmp/range-diff.txt
             /tmp/conflict-report.txt
             /tmp/rebase.log
+            /tmp/auto-conflicts.txt
           if-no-files-found: ignore
 
-      - name: Publish failure report branch
-        if: failure()
+      - name: Publish replay report branch
+        if: always()
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           git checkout -f -B replay-report-61870 refs/heads/bootstrap-61870
           mkdir -p reports
           cp /tmp/conflict-report.txt reports/conflict-report.txt 2>/dev/null || true
+          cp /tmp/auto-conflicts.txt reports/auto-conflicts.txt 2>/dev/null || true
           cp /tmp/rebase.log reports/rebase.log 2>/dev/null || true
-          printf '%s\n' "$(date -u +%FT%TZ) bootstrap failure report; run=${GITHUB_RUN_ID}" > reports/README.txt
+          printf '%s\n' "$(date -u +%FT%TZ) bootstrap report; run=${GITHUB_RUN_ID}; job=${GITHUB_JOB}" > reports/README.txt
+          git log -5 --oneline >> reports/rebase.log 2>/dev/null || true
           git config user.name 'j716f-ci'
           git config user.email 'ci@j716f.local'
           git add reports
-          git commit -m 'ci: record 6.18.70 bootstrap failure'
+          git commit -m 'ci: record 6.18.70 bootstrap report'
           git push --force origin HEAD:refs/heads/replay-report-61870
 
       - name: Job summary
