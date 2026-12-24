@@ -1,1 +1,1 @@
-run 1: J716F DTS import + target registration + DTB build
+run 3: screen boot logs (VT/fbcon/simpledrm), target 317ba24
