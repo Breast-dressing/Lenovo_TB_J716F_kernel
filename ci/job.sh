@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 CI_DIR="${CI_DIR:-$ROOT}"
 REPO_DIR="${REPO_DIR:-$ROOT/target}"
-EXPECTED_BASE="c3332ed9e7c6cc5714148a86c3f3fab487326143"
+EXPECTED_BASE="50cecdcf65ed325a99c106123ced0f82c30c7b2c"
 
 cd "$REPO_DIR"
 git config user.name 'j716f-ci'
