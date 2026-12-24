@@ -13,19 +13,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - name: Checkout J716F target
+      - name: Checkout CI control branch
+        uses: actions/checkout@v4
+        with:
+          ref: ci-j716f
+          persist-credentials: false
+      - name: Checkout C716F target
         uses: actions/checkout@v4
         with:
           ref: j716f-6.18.70
           path: target
           fetch-depth: 0
           persist-credentials: true
-      - name: Checkout CI control branch
-        uses: actions/checkout@v4
-        with:
-          ref: ci-j716f
-          fetch-depth: 1
-          persist-credentials: false
       - name: Run job
         run: |
           set -o pipefail
