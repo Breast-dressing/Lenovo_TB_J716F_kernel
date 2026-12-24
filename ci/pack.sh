@@ -3,6 +3,13 @@ set -Eeuo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 REPO_DIR="${REPO_DIR:-$ROOT/target}"
+CI_DIR="${CI_DIR:-$ROOT}"
+CORE_RUN_ID="${CORE_RUN_ID:-}"
+SHELL_RELEASE_ID="${SHELL_RELEASE_ID:-}"
+if [ -z "$CORE_RUN_ID" ] && [ -f "$CI_DIR/ci/pack-args" ]; then
+  # shellcheck disable=SC1091
+  . "$CI_DIR/ci/pack-args"
+fi
 CORE_RUN_ID="${CORE_RUN_ID:-51558785625}"
 SHELL_RELEASE_ID="${SHELL_RELEASE_ID:-495947870}"
 SHELL_ASSET_NAME="j716f-stock-boot-shell.tar.gz"
