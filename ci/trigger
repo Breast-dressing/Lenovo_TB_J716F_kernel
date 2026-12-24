@@ -1,1 +1,1 @@
-run 6: clean debug config, no entry reset beacon, target 8f08365
+run 7: stage markers after MEM OK, target 63d6d01
