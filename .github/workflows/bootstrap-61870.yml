@@ -1,0 +1,138 @@
+name: Bootstrap ACK 6.18.70 and OnePlus donor replay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ACK_SHA: 8591b9b10dc02509971fa67932853ada7342e29a
+  DONOR_REPO: https://github.com/toraidl/android_kernel_oneplus_sm8250_6.18.git
+  DONOR_BASE: 48efd3e16f0056e8b5f05642fd4985337101656c
+  DONOR_HEAD: 7109f8169c1e7c9f05af71335993f77ca31d538d
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout bootstrap branch
+        uses: actions/checkout@v4
+        with:
+          ref: bootstrap-61870
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Fetch exact ACK 6.18.70 snapshot
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/ack
+          git init /tmp/ack
+          git -C /tmp/ack remote add origin https://android.googlesource.com/kernel/common.git
+          git -C /tmp/ack fetch --depth=1 origin android17-6.18-lts
+          git -C /tmp/ack checkout -q FETCH_HEAD
+          test "$(git -C /tmp/ack rev-parse HEAD)" = "$ACK_SHA"
+          test "$(git -C /tmp/ack show HEAD:Makefile | sed -n 's/^SUBLEVEL = //p')" = "70"
+          git -C /tmp/ack show -s --format='%H%n%ad%n%s' --date=iso FETCH_HEAD
+
+      - name: Create and push clean ACK 6.18.70 import branch
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags /tmp/ack "$ACK_SHA"
+          ACK_TREE="$(git rev-parse FETCH_HEAD^{tree})"
+          cat > /tmp/ack-import-msg <<'EOF'
+          6.18: import Google Android Common Kernel android17-6.18-lts (Linux 6.18.70)
+
+          Upstream: https://android.googlesource.com/kernel/common, branch android17-6.18-lts
+          Commit: 8591b9b10dc02509971fa67932853ada7342e29a
+          Date: 2026-12-22
+
+          Clean ACK snapshot; no J716F changes.
+          EOF
+          IMPORT="$(GIT_AUTHOR_NAME='j716f-ci' GIT_AUTHOR_EMAIL='ci@j716f.local' \
+            GIT_COMMITTER_NAME='j716f-ci' GIT_COMMITTER_EMAIL='ci@j716f.local' \
+            git commit-tree "$ACK_TREE" -F /tmp/ack-import-msg)"
+          test "$(git rev-parse "$IMPORT^{tree}")" = "$ACK_TREE"
+          git branch -f android17-6.18.70 "$IMPORT"
+          git push origin android17-6.18.70
+          echo "IMPORT_COMMIT=$IMPORT" >> "$GITHUB_ENV"
+
+      - name: Fetch verified OnePlus 8T donor history
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git remote add donor "$DONOR_REPO"
+          git fetch --no-tags donor refs/heads/main:refs/remotes/donor/main
+          git cat-file -e "$DONOR_BASE^{commit}"
+          git cat-file -e "$DONOR_HEAD^{commit}"
+          git show -s --format='%H %ad %s' --date=iso "$DONOR_HEAD"
+
+      - name: Replay donor board commits onto 6.18.70
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git config user.name 'j716f-ci'
+          git config user.email 'ci@j716f.local'
+          git checkout -B j716f-6.18.70 "$DONOR_HEAD"
+          set +e
+          git rebase --empty=keep --onto android17-6.18.70 "$DONOR_BASE" > /tmp/rebase.log 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "Rebase failed with rc=$rc"
+              echo "--- git status"
+              git status
+              echo "--- unmerged files"
+              git diff --name-only --diff-filter=U
+              echo "--- rebase log"
+              cat /tmp/rebase.log
+              echo "--- conflict diff"
+              git diff
+            } > /tmp/conflict-report.txt || true
+            git rebase --abort || true
+            cat /tmp/conflict-report.txt
+            exit 1
+          fi
+          OLD_COUNT="$(git rev-list --count "$DONOR_BASE..$DONOR_HEAD")"
+          NEW_COUNT="$(git rev-list --count android17-6.18.70..HEAD)"
+          echo "old_board_commits=$OLD_COUNT new_board_commits=$NEW_COUNT"
+          test "$OLD_COUNT" = "$NEW_COUNT"
+          git log --oneline -5
+          git range-diff "$DONOR_BASE..$DONOR_HEAD" android17-6.18.70..HEAD > /tmp/range-diff.txt || true
+          wc -l /tmp/range-diff.txt
+
+      - name: Push replayed J716F branch
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git push origin HEAD:refs/heads/j716f-6.18.70
+          git ls-remote origin refs/heads/android17-6.18.70 refs/heads/j716f-6.18.70
+
+      - name: Upload replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ack-61870-replay-evidence
+          path: |
+            /tmp/range-diff.txt
+            /tmp/conflict-report.txt
+            /tmp/rebase.log
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## ACK 6.18.70 bootstrap"
+            echo ""
+            echo "- ACK: \`$ACK_SHA\`"
+            echo "- Donor: \`$DONOR_HEAD\`"
+            echo "- Import commit: \`$IMPORT_COMMIT\`"
+            echo ""
+            echo '```'
+            git -C "$GITHUB_WORKSPACE" log --oneline -5 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
