@@ -29,6 +29,18 @@ jobs:
         run: |
           set -o pipefail
           bash ci/job.sh 2>&1 | tee /tmp/job.log
+      - name: Upload core artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: j716f-61870-core
+          path: |
+            target/out/core/arch/arm64/boot/Image
+            target/out/core/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
+            target/out/core/.config
+            target/out/core/include/config/kernel.release
+          if-no-files-found: warn
+          retention-days: 30
       - name: Publish failure log
         if: failure()
         run: |
