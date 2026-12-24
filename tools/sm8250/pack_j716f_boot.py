@@ -107,6 +107,42 @@ def prepend_cmdline(header, prefix):
     return result
 
 
+def drop_cmdline_prefixes(header, prefixes):
+    """Drop tokens from the boot v2 main command line by prefix."""
+    encoded = []
+    for prefix in prefixes:
+        prefix = prefix.strip()
+        if not prefix:
+            raise ValueError("cmdline drop prefix must not be empty")
+        if "\0" in prefix:
+            raise ValueError("cmdline drop prefix must not contain NUL")
+        encoded.append(prefix.encode("utf-8"))
+    if not encoded:
+        return header, []
+
+    current = bytes(header[CMDLINE_OFFSET:CMDLINE_OFFSET + CMDLINE_SIZE]).split(b"\0", 1)[0]
+    kept = []
+    removed = []
+    for token in current.split():
+        if any(token.startswith(prefix) for prefix in encoded):
+            removed.append(token.decode("utf-8", "replace"))
+        else:
+            kept.append(token)
+    if not removed:
+        return header, []
+
+    command_line = b" ".join(kept)
+    if len(command_line) >= CMDLINE_SIZE:
+        raise ValueError(
+            f"filtered cmdline is too long ({len(command_line)} bytes, max {CMDLINE_SIZE - 1})"
+        )
+    result = bytearray(header)
+    result[CMDLINE_OFFSET:CMDLINE_OFFSET + CMDLINE_SIZE] = command_line.ljust(
+        CMDLINE_SIZE, b"\0"
+    )
+    return result, removed
+
+
 def validate_shell(header, segments, source):
     page_size = struct.unpack_from("<I", header, 36)[0]
     if page_size != PAGE_SIZE:
@@ -168,6 +204,12 @@ def main():
         default="",
         help="extra kernel arguments placed before the stock command line",
     )
+    parser.add_argument(
+        "--drop-cmdline-prefix",
+        action="append",
+        default=[],
+        help="drop command line tokens starting with this prefix (repeatable, applied before prepend)",
+    )
     args = parser.parse_args()
 
     if args.stock_boot:
@@ -177,6 +219,7 @@ def main():
         header, segments = read_shell_dir(args.shell_dir)
         source_name = str(args.shell_dir / "header.bin")
     validate_shell(header, segments, source_name)
+    header, dropped_cmdline = drop_cmdline_prefixes(header, args.drop_cmdline_prefix)
     header = prepend_cmdline(header, args.prepend_cmdline)
     kernel = args.kernel_image.read_bytes()
     image = pack(header, segments, kernel, args.image_size)
@@ -193,6 +236,8 @@ def main():
     )
     if args.prepend_cmdline:
         print(f"prepended cmdline: {args.prepend_cmdline.strip()}")
+    if dropped_cmdline:
+        print(f"dropped cmdline: {' '.join(dropped_cmdline)}")
 
 
 if __name__ == "__main__":
