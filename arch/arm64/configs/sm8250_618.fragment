@@ -174,6 +174,13 @@ CONFIG_EXT4_FS=y
 CONFIG_VFAT_FS=y
 CONFIG_BOOT_CONFIG=y
 
+
+# Diagnostic boot19: keep the previous boot's ramoops console intact so system
+# v3 can read it back from /sys/fs/pstore. pstore RAM backend remains enabled.
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+# CONFIG_PSTORE_CONSOLE is not set
+
 # Phase 1: Display (MDSS/DPU1 + DSI0 7nm + Samsung/Raydium panels) & Adreno 650 KGSL
 CONFIG_DRM=y
 CONFIG_DRM_MIPI_DSI=y
@@ -181,7 +188,9 @@ CONFIG_DRM_KMS_HELPER=y
 CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_DRM_DISPLAY_HELPER=y
 CONFIG_DRM_DISPLAY_DSC_HELPER=y
-CONFIG_DRM_MSM=y
+# Diagnostic boot19: DRM_MSM off so simpledrm/fbcon can show the pstore log
+# while diagnosing the black screen from boot18.
+# CONFIG_DRM_MSM is not set
 CONFIG_DRM_MSM_KMS=y
 CONFIG_DRM_MSM_KMS_FBDEV=y
 CONFIG_DRM_MSM_MDSS=y
@@ -196,8 +205,9 @@ CONFIG_DRM_SIMPLEDRM=y
 CONFIG_J716F_EARLY_DISPLAY_DIAG=y
 CONFIG_DRM_PANEL=y
 CONFIG_DRM_OPLUS_DISPLAY_OFP=y
-CONFIG_DRM_PANEL_SAMSUNG_AMB655X=y
-CONFIG_DRM_PANEL_SAMSUNG_S6E3HC3=y
+# Diagnostic boot19: these panels need hidden DRM DSC helpers selected by DRM_MSM.
+# CONFIG_DRM_PANEL_SAMSUNG_AMB655X is not set
+# CONFIG_DRM_PANEL_SAMSUNG_S6E3HC3 is not set
 CONFIG_DRM_PANEL_RAYDIUM_RM69380=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_QCOM_KGSL=y
