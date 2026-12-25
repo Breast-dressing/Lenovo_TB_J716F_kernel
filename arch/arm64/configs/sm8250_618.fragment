@@ -6,8 +6,11 @@ CONFIG_LOCALVERSION_AUTO=y
 
 
 
-CONFIG_RUST=y
-CONFIG_ASHMEM=y
+# Rust ASHMEM needs Android-patched rustc flags (-Zomit-*-disambiguators);
+# use the C memfd-ashmem compatibility shim instead.
+# CONFIG_RUST is not set
+# CONFIG_ASHMEM is not set
+CONFIG_MEMFD_ASHMEM_SHIM=y
 # CONFIG_ANDROID_BINDER_IPC_RUST is not set
 # CONFIG_ANDROID_WRAPFD is not set
 # CONFIG_ANDROID_WRAPFD_KUNIT_TEST is not set

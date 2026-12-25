@@ -1290,6 +1290,13 @@ config KMAP_LOCAL_NON_LINEAR_PTE_ARRAY
 config MEMFD_CREATE
 	bool "Enable memfd_create() system call" if EXPERT
 
+config MEMFD_ASHMEM_SHIM
+	bool "Ashmem ioctl compatibility for memfd"
+	depends on MEMFD_CREATE && TMPFS && !ASHMEM
+	help
+	  Support Android ashmem ioctl commands on shmem-backed memfd files.
+	  This allows Android userspace to use memfd for shared memory.
+
 config SECRETMEM
 	default y
 	bool "Enable memfd_secret() system call" if EXPERT
