@@ -1,1 +1,1 @@
-run 13: keep screen logs - DRM_MSM off, simpledrm+fbcon on
+run 14: DRM_MSM off + DSC panels off; simpledrm+fbcon for screen logs
