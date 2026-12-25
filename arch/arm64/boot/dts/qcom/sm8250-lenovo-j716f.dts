@@ -173,6 +173,67 @@
 			alignment = <0x0 0x400000>;
 			size = <0x0 0x800000>;
 		};
+
+		/*
+		 * Vendor Android QSEECom/ION CMA pools. Names must stay exactly
+		 * qseecom_region, user_contig_region and qseecom_ta_region: the
+		 * legacy ION CMA heap driver registers heap IDs 27/26/19 from
+		 * these CMA pool names, and the vendor qseecomd/keymaster HALs
+		 * depend on those heap IDs and /dev/qseecom.
+		 */
+		user_contig_mem: user_contig_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		qseecom_mem: qseecom_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+
+		qseecom_ta_mem: qseecom_ta_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+	};
+
+	/*
+	 * The stock J716F DTB under /soc has this QSEECom node. The 6.18
+	 * active DTB is built from the mainline DTS, so without this port the
+	 * legacy qseecom driver has no platform device: /dev/qseecom and the
+	 * vendor ION CMA heaps never appear, QSEECom/qseecomd cannot load its
+	 * TA, and the vendor keystore HAL never registers.
+	 *
+	 * The secapp region 0x82400000..0x86200000 is already covered by the
+	 * mainline no-map reserved-memory range 0x80b00000..0x86200000.
+	 */
+	qseecom: qseecom@82400000 {
+		compatible = "qcom,qseecom";
+		reg = <0x0 0x82400000 0x0 0x3e00000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+		qseecom_mem = <&qseecom_mem>;
+		qseecom_ta_mem = <&qseecom_ta_mem>;
+		user_contig_mem = <&user_contig_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,support-fde;
+		qcom,no-clock-support;
+		qcom,fde-key-size;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
 	};
 
 	vph_pwr: regulator-vph-pwr {
