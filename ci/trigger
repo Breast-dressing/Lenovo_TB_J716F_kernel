@@ -1,1 +1,1 @@
-run 18: Rust 1.98.0 + bindgen 0.73.2, build ASHMEM into J716F 6.18.70
+run 19: C memfd-ashmem shim + sys.use_memfd plan for J716F 6.18.70
