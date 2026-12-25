@@ -1,1 +1,1 @@
-pack 13: keep screen logs - DRM_MSM off, DDR simpledrm+fbcon, DSC panels off (core 51736615599)
+pack 14: add QSEECom node + vendor ION CMA pools (core 51745356004)
