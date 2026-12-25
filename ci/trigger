@@ -1,1 +1,1 @@
-run 21: boot19 diagnostic kernel (DRM off, pstore console off) to recover boot18 black-screen log
+run 22: boot20 display test with qcom,te-source=timer0 (DRM_MSM on, pstore console on)
