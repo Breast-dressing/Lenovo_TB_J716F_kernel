@@ -15,6 +15,7 @@ else
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
+rustup component add rust-src --toolchain 1.85.1
 export LIBCLANG_PATH="$(llvm-config --libdir)"
 clang --version | head -n1
 ld.lld --version | head -n1
