@@ -1,1 +1,1 @@
-pack run 23: boot20 display test from core run 51833520867 (qcom,te-source=timer0)
+pack run 25: boot21 command-mode DSI recovery
