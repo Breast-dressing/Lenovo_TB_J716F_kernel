@@ -1,1 +1,1 @@
-pack run 25: boot21 command-mode DSI recovery
+pack isning-1: clean android17-6.18.70 + all isning patches + compiled J716F DTB
