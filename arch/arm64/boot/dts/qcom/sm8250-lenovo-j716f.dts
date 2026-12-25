@@ -2387,6 +2387,9 @@
 	vccq2-supply = <&vreg_s4a_1p8>;
 	vccq2-max-microamp = <800000>;
 
+	/* Vendor FBE/metadata encryption needs UFS ICE wrapped-key support. */
+	qcom,ice = <&ufs_ice>;
+
 	status = "okay";
 };
 
@@ -2412,6 +2415,24 @@
 	lenovo,hardware_info {
 		compatible = "lenovo,hardware_info";
 		status = "okay";
+	};
+
+	/*
+	 * The mainline J716F DTS omitted UFS ICE. Without it, blk-crypto only
+	 * advertises raw keys; the vendor's FBE/metadata encryption uses the
+	 * SM8250 legacy TZ wrapped-key interface, so vold's default-key table
+	 * fails with -EOPNOTSUPP and init_user0 fails, rebooting to recovery.
+	 * The register range, clocks and GDSC match the OPLUS SM8250 DT.
+	 */
+	ufs_ice: crypto@1d90000 {
+		compatible = "qcom,sm8250-inline-crypto-engine",
+			     "qcom,inline-crypto-engine";
+		reg = <0x0 0x01d90000 0x0 0x8000>;
+		clocks = <&gcc GCC_UFS_PHY_ICE_CORE_CLK>,
+			 <&gcc GCC_UFS_PHY_AHB_CLK>;
+		clock-names = "core", "iface";
+		power-domains = <&gcc UFS_PHY_GDSC>;
+		qcom,tz-wrapped-keys;
 	};
 
 	usb_1_flat: usb@a600000 {
