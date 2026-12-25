@@ -1,1 +1,1 @@
-run 24: boot21 keep command mode + external TE; standard DSI error mask, recovery mode bits, CLKOUT, DPU cmd fixes
+run isning-2: clean AOSP 6.18.70 + isning series, WERROR disabled for bring-up
