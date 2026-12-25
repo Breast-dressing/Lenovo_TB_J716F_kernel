@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 CI_DIR="${CI_DIR:-$ROOT}"
 REPO_DIR="${REPO_DIR:-$ROOT/target}"
-EXPECTED_BASE="61bb6c23b36f5081d8937a3a0e85c351f700a679"
+EXPECTED_BASE="86b887f127b69765e12abfec14979bb275d12580"
 
 cd "$REPO_DIR"
 git config user.name 'j716f-ci'
@@ -19,7 +19,7 @@ if [ "$head_sha" != "$EXPECTED_BASE" ]; then
   exit 1
 fi
 
-echo "building J716F 6.18.70 boot20 timer0 display kernel at $head_sha"
+echo "building J716F 6.18.70 boot21 command-mode DSI recovery kernel at $head_sha"
 
 source "$CI_DIR/ci/setup.sh"
 OPLUS_TARGET=j716f BUILD_MODE=fast ./build.sh core --single-dtb
