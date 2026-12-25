@@ -8,15 +8,13 @@ sudo apt-get install -y -qq \
   clang lld llvm libclang-dev bindgen
 
 if command -v rustup >/dev/null 2>&1; then
-  rustup toolchain install 1.98.0 --profile minimal
-  rustup default 1.98.0
+  rustup toolchain install 1.85.1 --profile minimal
+  rustup default 1.85.1
 else
-  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.0
+  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.85.1
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
-rustup component add rust-src rustfmt --toolchain 1.98.0
-cargo install --locked --force bindgen-cli --version 0.73.2
 export LIBCLANG_PATH="$(llvm-config --libdir)"
 clang --version | head -n1
 ld.lld --version | head -n1
