@@ -1,1 +1,1 @@
-run 22: boot20 display test with qcom,te-source=timer0 (DRM_MSM on, pstore console on)
+run 24: boot21 keep command mode + external TE; standard DSI error mask, recovery mode bits, CLKOUT, DPU cmd fixes
