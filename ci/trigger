@@ -1,1 +1,1 @@
-run 14: DRM_MSM off + DSC panels off; simpledrm+fbcon for screen logs
+run 15: add QSEECom node + ION CMA pools (stock DTB) for vendor keystore
