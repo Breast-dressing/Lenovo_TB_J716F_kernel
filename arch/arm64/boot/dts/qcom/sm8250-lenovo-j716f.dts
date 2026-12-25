@@ -2621,6 +2621,15 @@
 	/* vendor rm69380 node enables lane-0..3, i.e. 4 D-PHY lanes per link */
 	data-lanes = <0 1 2 3>;
 	remote-endpoint = <&panel_in_0>;
+
+	/*
+	 * boot20 display test: boot18's DPU command-mode commits timed out
+	 * waiting for the panel TE signal (dpu_encoder_phys_cmd_wait_for_idle,
+	 * dpu_encoder_frame_done_timeout, ret -110). Use the internal watchdog
+	 * timer0 as the DPU TE/vsync source to get frames running while the
+	 * panel TE path is debugged.
+	 */
+	qcom,te-source = "timer0";
 };
 
 &mdss_dsi0_phy {
