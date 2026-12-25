@@ -9,3 +9,5 @@ CONFIG_LTO_NONE=y
 CONFIG_DEBUG_INFO_NONE=y
 # CONFIG_GENDWARFKSYMS is not set
 # CONFIG_MODVERSIONS is not set
+# isning patch series targets a non-WERROR vanilla build; Android gki sets WERROR=y.
+CONFIG_WERROR=n
