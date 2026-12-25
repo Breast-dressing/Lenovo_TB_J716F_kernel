@@ -2623,13 +2623,10 @@
 	remote-endpoint = <&panel_in_0>;
 
 	/*
-	 * boot20 display test: boot18's DPU command-mode commits timed out
-	 * waiting for the panel TE signal (dpu_encoder_phys_cmd_wait_for_idle,
-	 * dpu_encoder_frame_done_timeout, ret -110). Use the internal watchdog
-	 * timer0 as the DPU TE/vsync source to get frames running while the
-	 * panel TE path is debugged.
+	 * Keep the 4.19.325 topology: command-mode RM69380 with the external
+	 * TE from gpio66, using the driver's default mdp_vsync_p source. Do
+	 * not override qcom,te-source here.
 	 */
-	qcom,te-source = "timer0";
 };
 
 &mdss_dsi0_phy {

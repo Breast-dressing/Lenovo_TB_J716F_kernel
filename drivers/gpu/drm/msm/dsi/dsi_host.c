@@ -968,21 +968,18 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	dsi_write(msm_host, REG_DSI_TRIG_CTRL, data);
 	pr_info_once("dsi trig_ctrl=%#x (TE+BLOCK_DMA)\n", data);
 
-	/* SM8250 DSI: #54: ABL CLKOUT_TIMING=0. Linux wrote T_CLK_POST/PRE
-	 * from PHY shared timings (live 0x1a1e). Controller clkout is
-	 * unused when the clock lane stays in HS.
+	/*
+	 * Use the PHY shared clock timings, as the 4.19.325 vendor driver
+	 * and the 6.15/7.4 J716F mainline ports do.  This panel runs with
+	 * a non-continuous clock lane, so forcing the bootloader's zero
+	 * CLKOUT timing is not safe.
 	 */
-	data = 0;
+	data = DSI_CLKOUT_TIMING_CTRL_T_CLK_POST(phy_shared_timings->clk_post) |
+	       DSI_CLKOUT_TIMING_CTRL_T_CLK_PRE(phy_shared_timings->clk_pre);
 	dsi_write(msm_host, REG_DSI_CLKOUT_TIMING_CTRL, data);
-	pr_info_once("dsi clkout_timing=0 (ABL)\n");
-	/* SM8250 DSI: #59: ABL TPG_CTRL=0. Linux reset leftover 0x4 is
-	 * TPG_DMA_FIFO_MODE. Can scramble MDP pixels into snow.
-	 */
+
+	/* Keep the test pattern generator disabled. */
 	dsi_write(msm_host, REG_DSI_TEST_PATTERN_GEN_CTRL, 0);
-	pr_info_once("dsi tpg_ctrl=0 (ABL)\n");
-	/* SM8250 DSI: #60: ABL HS_TIMER=0x4ea60. Linux left reset 0xffff. */
-	dsi_write(msm_host, REG_DSI_HS_TIMER_CTRL, 0x4ea60);
-	pr_info_once("dsi hs_timer=0x4ea60 (ABL)\n");
 
 	if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
 	    (cfg_hnd->minor > MSM_DSI_6G_VER_MINOR_V1_0) &&
@@ -995,9 +992,16 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 		data |= DSI_EOT_PACKET_CTRL_TX_EOT_APPEND;
 	dsi_write(msm_host, REG_DSI_EOT_PACKET_CTRL, data);
 
-	/* SM8250 DSI: #62: ABL ERR_INT_MASK0=0x7ffffbff. Linux 0x13ff3fe0. */
-	dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x7ffffbff);
-	pr_info_once("dsi err_int_mask0=0x7ffffbff (ABL)\n");
+	/*
+	 * The 4.19.325 vendor driver and the 6.15/7.4 J716F mainline ports
+	 * use the standard DSI error mask.  The bootloader-derived value
+	 * 0x7ffffbff enables far more error sources than the error worker
+	 * handles.
+	 */
+	dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13ff3fe0);
+
+	/* Clear stale power-on FIFO flags before arming the error IRQ. */
+	dsi_write(msm_host, REG_DSI_FIFO_STATUS, 0x07ffffff);
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
 
@@ -1294,6 +1298,26 @@ static void dsi_sw_reset(struct msm_dsi_host *msm_host)
 			restore = DSI_CTRL_ENABLE | DSI_CTRL_CLK_EN;
 			restore |= ((DSI_CTRL_LANE0 << msm_host->lanes) -
 				    DSI_CTRL_LANE0);
+		}
+
+		/*
+		 * 4.19's dsi_sw_reset_restore() writes back the complete CTRL
+		 * value.  The 6.18 J716F port showed that a reset entered with
+		 * CTRL already at zero otherwise leaves the link alive but no
+		 * longer scanning, because ENABLE is restored without the
+		 * command/video engine mode or interrupt enables.
+		 */
+		if (msm_host->enabled) {
+			restore |= DSI_CTRL_ENABLE | DSI_CTRL_CLK_EN;
+			restore |= ((DSI_CTRL_LANE0 << msm_host->lanes) -
+				    DSI_CTRL_LANE0);
+			if (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) {
+				restore |= DSI_CTRL_VID_MODE_EN;
+			} else {
+				restore |= DSI_CTRL_CMD_MODE_EN;
+				dsi_intr_ctrl(msm_host,
+					      DSI_IRQ_MASK_CMD_MDP_DONE, 1);
+			}
 		}
 
 		dsi_write(msm_host, REG_DSI_CTRL, restore);
@@ -1727,28 +1751,35 @@ static void dsi_err_worker(struct work_struct *work)
 {
 	struct msm_dsi_host *msm_host =
 		container_of(work, struct msm_dsi_host, err_work);
-	u32 status = msm_host->err_work_state;
+	u32 status;
 
-	pr_err_ratelimited("%s: status=%x\n", __func__, status);
+	mutex_lock(&msm_host->dev_mutex);
+	status = msm_host->err_work_state;
+	if (!msm_host->power_on) {
+		msm_host->err_work_state = 0;
+		mutex_unlock(&msm_host->dev_mutex);
+		return;
+	}
+
+	pr_err_ratelimited("%s: id=%d status=%x\n", __func__, msm_host->id, status);
 	if (status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW) {
 		u32 ctrl;
+		bool is_vid = !!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO);
+		u32 need_bit = is_vid ? DSI_CTRL_VID_MODE_EN : DSI_CTRL_CMD_MODE_EN;
 
 		dsi_sw_reset(msm_host);
 
-		/*
-		 * Safety net for the Lenovo TB-J716F: after recovering from an
-		 * underflow the controller must be running again, otherwise the
-		 * link is dead for the rest of the session (the panel half
-		 * driven by it stays black). dsi_sw_reset() restores the enable
-		 * state, but verify it here so a future regression cannot
-		 * silently leave the link off.
-		 */
 		ctrl = dsi_read(msm_host, REG_DSI_CTRL);
-		if (msm_host->enabled && !(ctrl & DSI_CTRL_ENABLE)) {
-			u32 restore = DSI_CTRL_ENABLE | DSI_CTRL_CLK_EN;
+		if (msm_host->enabled &&
+		    ((ctrl & (DSI_CTRL_ENABLE | need_bit)) !=
+		     (DSI_CTRL_ENABLE | need_bit))) {
+			u32 restore = DSI_CTRL_ENABLE | DSI_CTRL_CLK_EN | need_bit;
 
 			restore |= ((DSI_CTRL_LANE0 << msm_host->lanes) -
 				    DSI_CTRL_LANE0);
+			if (!is_vid)
+				dsi_intr_ctrl(msm_host,
+					      DSI_IRQ_MASK_CMD_MDP_DONE, 1);
 			dsi_write(msm_host, REG_DSI_CTRL, restore);
 			wmb();
 		}
@@ -1759,6 +1790,7 @@ static void dsi_err_worker(struct work_struct *work)
 
 	/* enable dsi error interrupt */
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
+	mutex_unlock(&msm_host->dev_mutex);
 }
 
 static void dsi_ack_err_status(struct msm_dsi_host *msm_host)
@@ -2621,7 +2653,7 @@ int msm_dsi_host_enable(struct mipi_dsi_host *host)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 
-
+	mutex_lock(&msm_host->dev_mutex);
 	dsi_op_mode_config(msm_host,
 		!!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO), true);
 
@@ -2635,6 +2667,7 @@ int msm_dsi_host_enable(struct mipi_dsi_host *host)
 	 * }
 	 */
 	msm_host->enabled = true;
+	mutex_unlock(&msm_host->dev_mutex);
 
 	return 0;
 }
@@ -2643,6 +2676,7 @@ int msm_dsi_host_disable(struct mipi_dsi_host *host)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 
+	mutex_lock(&msm_host->dev_mutex);
 	msm_host->enabled = false;
 	dsi_op_mode_config(msm_host,
 		!!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO), false);
@@ -2652,6 +2686,7 @@ int msm_dsi_host_disable(struct mipi_dsi_host *host)
 	 * Reset to disable video engine so that we can send off cmd.
 	 */
 	dsi_sw_reset(msm_host);
+	mutex_unlock(&msm_host->dev_mutex);
 
 	return 0;
 }
