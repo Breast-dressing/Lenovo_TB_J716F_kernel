@@ -1,1 +1,1 @@
-run 19: C memfd-ashmem shim + sys.use_memfd plan for J716F 6.18.70
+run 20: re-enable DRM_MSM and DSC panels for J716F 6.18.70 display bring-up
