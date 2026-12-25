@@ -13,6 +13,7 @@
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_damage_helper.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem_atomic_helper.h>
@@ -62,7 +63,9 @@ static const uint32_t qcom_compressed_supported_formats[] = {
 	DRM_FORMAT_ARGB8888,
 	DRM_FORMAT_XBGR8888,
 	DRM_FORMAT_XRGB8888,
+	DRM_FORMAT_ABGR2101010,
 	DRM_FORMAT_ARGB2101010,
+	DRM_FORMAT_XBGR2101010,
 	DRM_FORMAT_XRGB2101010,
 	DRM_FORMAT_BGR565,
 
@@ -512,20 +515,26 @@ static void _dpu_plane_setup_pixel_ext(struct dpu_hw_scaler3_cfg *scale_cfg,
 	}
 }
 
-static const struct dpu_csc_cfg *_dpu_plane_get_csc(struct dpu_sw_pipe *pipe,
-						    const struct msm_format *fmt)
+static const struct dpu_csc_cfg *_dpu_plane_get_csc(struct dpu_plane *pdpu,
+						    struct dpu_sw_pipe *pipe, const struct msm_format *fmt)
 {
-	const struct dpu_csc_cfg *csc_ptr;
+	bool is_10bit = !!(BIT(DPU_SSPP_CSC_10BIT) & pipe->sspp->cap->features);
+	bool full_range = pdpu->base.state && pdpu->base.state->color_range == DRM_COLOR_YCBCR_FULL_RANGE;
+	enum drm_color_encoding enc = pdpu->base.state ?
+				      pdpu->base.state->color_encoding :
+				      DRM_COLOR_YCBCR_BT709;
 
 	if (!MSM_FORMAT_IS_YUV(fmt))
 		return NULL;
-
-	if (BIT(DPU_SSPP_CSC_10BIT) & pipe->sspp->cap->features)
-		csc_ptr = &dpu_csc10_YUV2RGB_601L;
-	else
-		csc_ptr = &dpu_csc_YUV2RGB_601L;
-
-	return csc_ptr;
+	if (enc == DRM_COLOR_YCBCR_BT2020)
+		return full_range ? (is_10bit ? &dpu_csc10_YUV2RGB_2020F : &dpu_csc_YUV2RGB_2020F) :
+				    (is_10bit ? &dpu_csc10_YUV2RGB_2020L : &dpu_csc_YUV2RGB_2020L);
+	if (enc != DRM_COLOR_YCBCR_BT601)
+		return full_range ? (is_10bit ? &dpu_csc10_YUV2RGB_709F : &dpu_csc_YUV2RGB_709F) :
+				    (is_10bit ? &dpu_csc10_YUV2RGB_709L : &dpu_csc_YUV2RGB_709L);
+	if (full_range)
+		return is_10bit ? &dpu_csc10_YUV2RGB_601F : &dpu_csc_YUV2RGB_601F;
+	return is_10bit ? &dpu_csc10_YUV2RGB_601L : &dpu_csc_YUV2RGB_601L;
 }
 
 static void _dpu_plane_setup_scaler(struct dpu_sw_pipe *pipe,
@@ -1297,7 +1306,7 @@ static void dpu_plane_flush_csc(struct dpu_plane *pdpu, struct dpu_sw_pipe *pipe
 	if (!pipe->sspp || !pipe->sspp->ops.setup_csc)
 		return;
 
-	csc_ptr = _dpu_plane_get_csc(pipe, format);
+	csc_ptr = _dpu_plane_get_csc(pdpu, pipe, format);
 	if (!csc_ptr)
 		return;
 
@@ -1760,6 +1769,13 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
 		    DRM_MODE_ROTATE_0, supported_rotations);
 
 	drm_plane_enable_fb_damage_clips(plane);
+
+	drm_plane_create_color_properties(plane,
+					  BIT(DRM_COLOR_YCBCR_BT601) |
+					  BIT(DRM_COLOR_YCBCR_BT709) |
+					  BIT(DRM_COLOR_YCBCR_BT2020),
+					  BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) | BIT(DRM_COLOR_YCBCR_FULL_RANGE),
+					  DRM_COLOR_YCBCR_BT709, DRM_COLOR_YCBCR_LIMITED_RANGE);
 
 	DPU_DEBUG("%s created for pipe:%u id:%u\n", plane->name,
 					pipe, plane->base.id);

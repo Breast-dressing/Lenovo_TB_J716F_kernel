@@ -426,11 +426,8 @@ static void dsi_pll_enable_pll_bias(struct dsi_pll_7nm *pll)
 	u32 data;
 
 	spin_lock_irqsave(&pll->pll_enable_lock, flags);
-	if (pll->pll_enable_cnt++) {
-		spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
-		WARN_ON(pll->pll_enable_cnt == INT_MAX);
-		return;
-	}
+	pll->pll_enable_cnt++;
+	WARN_ON(pll->pll_enable_cnt == INT_MAX);
 
 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
 	data |= DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
@@ -502,6 +499,41 @@ static int dsi_pll_7nm_vco_prepare(struct clk_hw *hw)
 
 	/* Start PLL */
 	writel(BIT(0), pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
+
+	/*
+	 * Mirror the master's post-dividers onto the bonded slave.
+	 *
+	 * CLK_CFG0 holds bit_clk_div (bits 0-3) and pix_clk_div (bits 4-7).
+	 * It is written in exactly one place -- dsi_pll_cmn_clk_cfg0_write() --
+	 * which is only reachable from dsi_7nm_pll_restore_state(), and that
+	 * requires phy->state_saved, which save_pll_state() only sets for the
+	 * master PHY (dsi_mgr_bridge_post_disable()). On a fresh enable the
+	 * slave therefore keeps its reset dividers, so copy just the divider
+	 * fields across from the master.
+	 */
+	if (pll_7nm->slave) {
+		const u32 div_mask =
+			DSI_7nm_PHY_CMN_CLK_CFG0_DIV_CTRL_3_0__MASK |
+			DSI_7nm_PHY_CMN_CLK_CFG0_DIV_CTRL_7_4__MASK;
+		void __iomem *mbase = pll_7nm->phy->base;
+		void __iomem *sbase = pll_7nm->slave->phy->base;
+		u32 m = readl(mbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+		u32 s = readl(sbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+
+		if ((m & div_mask) != (s & div_mask)) {
+			writel((s & ~div_mask) | (m & div_mask),
+			       sbase + REG_DSI_7nm_PHY_CMN_CLK_CFG0);
+			wmb();
+		}
+
+		/* Also mirror DSICLK_SEL (CLK_CFG1 bit 0) from master to slave */
+		{
+			u32 m_cfg1 = readl(mbase + REG_DSI_7nm_PHY_CMN_CLK_CFG1);
+			dsi_pll_cmn_clk_cfg1_update(pll_7nm->slave,
+				DSI_7nm_PHY_CMN_CLK_CFG1_DSICLK_SEL__MASK,
+				m_cfg1);
+		}
+	}
 
 	/*
 	 * ensure all PLL configurations are written prior to checking
@@ -965,10 +997,8 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 	u32 const delay_us = 5;
 	u32 const timeout_us = 1000;
 	struct msm_dsi_dphy_timing *timing = &phy->timing;
-	struct dsi_pll_7nm *pll = phy->pll_data;
 	void __iomem *base = phy->base;
 	bool less_than_1500_mhz;
-	unsigned long flags;
 	u32 vreg_ctrl_0, vreg_ctrl_1, lane_ctrl0;
 	u32 glbl_pemph_ctrl_0;
 	u32 glbl_str_swi_cal_sel_ctrl, glbl_hstx_str_ctrl_0;
@@ -1090,13 +1120,10 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 		glbl_rescode_bot_ctrl = 0x3c;
 	}
 
-	spin_lock_irqsave(&pll->pll_enable_lock, flags);
-	pll->pll_enable_cnt = 1;
 	/* de-assert digital and pll power down */
 	data = DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
 	       DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
 	writel(data, base + REG_DSI_7nm_PHY_CMN_CTRL_0);
-	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
 
 	/* Assert PLL core reset */
 	writel(0x00, base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
@@ -1209,9 +1236,7 @@ static bool dsi_7nm_set_continuous_clock(struct msm_dsi_phy *phy, bool enable)
 
 static void dsi_7nm_phy_disable(struct msm_dsi_phy *phy)
 {
-	struct dsi_pll_7nm *pll = phy->pll_data;
 	void __iomem *base = phy->base;
-	unsigned long flags;
 	u32 data;
 
 	DBG("");
@@ -1238,11 +1263,8 @@ static void dsi_7nm_phy_disable(struct msm_dsi_phy *phy)
 	writel(data, base + REG_DSI_7nm_PHY_CMN_CTRL_0);
 	writel(0, base + REG_DSI_7nm_PHY_CMN_LANE_CTRL0);
 
-	spin_lock_irqsave(&pll->pll_enable_lock, flags);
-	pll->pll_enable_cnt = 0;
 	/* Turn off all PHY blocks */
 	writel(0x00, base + REG_DSI_7nm_PHY_CMN_CTRL_0);
-	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
 
 	/* make sure phy is turned off */
 	wmb();

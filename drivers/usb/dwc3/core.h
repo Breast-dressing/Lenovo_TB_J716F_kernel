@@ -1013,6 +1013,8 @@ struct dwc3_glue_ops {
 	void	(*pre_set_role)(struct dwc3 *dwc, enum usb_role role);
 	void	(*pre_run_stop)(struct dwc3 *dwc, bool is_on);
 };
+extern const struct dwc3_glue_ops dwc3_qcom_legacy_glue_ops;
+void dwc3_qcom_legacy_set_utmi_clk(bool use_utmi);
 
 /**
  * struct dwc3 - representation of our controller
