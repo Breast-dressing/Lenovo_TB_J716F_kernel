@@ -1,1 +1,1 @@
-pack 12: revert INIT_STACK_ALL_ZERO, keep page=NULL fix; target 2f932256
+pack 13: keep screen logs - DRM_MSM off, DDR simpledrm+fbcon, DSC panels off (core 51736615599)
