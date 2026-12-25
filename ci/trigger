@@ -1,1 +1,1 @@
-run 20: re-enable DRM_MSM and DSC panels for J716F 6.18.70 display bring-up
+run 21: boot19 diagnostic kernel (DRM off, pstore console off) to recover boot18 black-screen log
