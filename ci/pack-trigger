@@ -1,1 +1,1 @@
-pack boot22: target 52ffeddf standard DWC3 peripheral/ADB + androidboot.usbconfigfs=true, core 51908744609
+pack boot23: target a5064fb8562b 4.19.325 SDE tearcheck, boot22 USB/ADB preserved, core 51937299005

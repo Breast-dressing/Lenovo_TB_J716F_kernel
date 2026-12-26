@@ -1,3 +1,3 @@
-CORE_RUN_ID=51908744609
+CORE_RUN_ID=51937299005
 CMDLINE_PREFIX="console=tty0 printk.devkmsg=on clk_ignore_unused pd_ignore_unused panic=0 androidboot.usbconfigfs=true"
 CMDLINE_DROP="earlycon= console=ttyMSM0"
