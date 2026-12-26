@@ -41,6 +41,8 @@
 #define DEFAULT_TEARCHECK_SYNC_THRESH_CONTINUE	4
 
 static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc);
+static void _dpu_encoder_phys_cmd_connect_te(
+		struct dpu_encoder_phys *phys_enc, bool enable);
 
 static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
 {
@@ -383,16 +385,20 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 				(mode->vtotal * drm_mode_vrefresh(mode));
 
 	/*
-	 * Set the sync_cfg_height to twice vtotal so that if we lose a
-	 * TE event coming from the display TE pin we won't stall immediately
+	 * Match the J716F vendor 4.19.325 techpack SDE command-mode setup:
+	 * keep external TE disconnected while the tearcheck block is enabled,
+	 * disable SDE-generated TE, and program the write-pointer IRQ used by
+	 * the vendor encoder. External TE is connected by the encoder enable
+	 * path and again after each kickoff.
 	 */
-	tc_cfg.hw_vsync_mode = 1;
-	tc_cfg.sync_cfg_height = mode->vtotal * 2;
+	tc_cfg.hw_vsync_mode = 0;
+	tc_cfg.sync_cfg_height = 0xFFF0;
 	tc_cfg.vsync_init_val = mode->vdisplay;
 	tc_cfg.sync_threshold_start = DEFAULT_TEARCHECK_SYNC_THRESH_START;
 	tc_cfg.sync_threshold_continue = DEFAULT_TEARCHECK_SYNC_THRESH_CONTINUE;
 	tc_cfg.start_pos = mode->vdisplay;
 	tc_cfg.rd_ptr_irq = mode->vdisplay + 1;
+	tc_cfg.wr_ptr_irq = 1;
 
 	DPU_DEBUG_CMDENC(cmd_enc,
 		"tc vsync_clk_speed_hz %lu vtotal %u vrefresh %u\n",
@@ -481,6 +487,11 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 
 	atomic_set(&phys_enc->pending_ctlstart_cnt, 0);
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
+	/*
+	 * The 4.19.325 SDE encoder enables external TE from its encoder enable
+	 * helper, before the first kickoff. Match that sequence here.
+	 */
+	_dpu_encoder_phys_cmd_connect_te(phys_enc, true);
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
 
