@@ -2401,13 +2401,22 @@
 };
 
 /*
- * Disable the legacy nested usb_1 wrapper (dwc3-qcom-legacy) because it
- * latches QSCRATCH VBUS override for peripheral mode and never clears it on
- * usb-role-switch transitions to host mode. Use the flattened qcom,snps-dwc3
- * node below so dwc3-qcom manages VBUS override via pre_set_role.
+ * Use the standard dwc3-qcom-legacy wrapper/child topology.  The flat
+ * usb@a600000 node added in boot21 did not match the glue driver's resource
+ * layout and therefore did not register the DWC3 gadget/UDC that Android
+ * needs for USB ADB.  Peripheral mode is enough for debugging.
  */
 &usb_1 {
-	status = "disabled";
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	snps,dis_u3_susphy_quirk;
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&j716f_typec_hs>;
 };
 
 &soc {
@@ -2438,6 +2447,7 @@
 	usb_1_flat: usb@a600000 {
 		compatible = "qcom,sm8250-dwc3", "qcom,snps-dwc3";
 		reg = <0 0x0a600000 0 0xf8c00>;
+		status = "disabled";
 
 		clocks = <&gcc GCC_CFG_NOC_USB3_PRIM_AXI_CLK>,
 			 <&gcc GCC_USB30_PRIM_MASTER_CLK>,
@@ -2754,7 +2764,7 @@
 			port@0 {
 				reg = <0>;
 				j716f_typec_hs: endpoint {
-					remote-endpoint = <&j716f_usb_hs_out>;
+					remote-endpoint = <&usb_1_dwc3_hs_out>;
 				};
 			};
 
@@ -2766,10 +2776,6 @@
 			};
 		};
 	};
-};
-
-&usb_1_qmpphy_usb_ss_in {
-	remote-endpoint = <&j716f_usb_ss_out>;
 };
 
 &usb_1_qmpphy_out {
