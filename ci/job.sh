@@ -4,22 +4,22 @@ set -Eeuo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 CI_DIR="${CI_DIR:-$ROOT}"
 REPO_DIR="${REPO_DIR:-$ROOT/target}"
-EXPECTED_BASE="10b9f3681f6e6526fe477e3bd8eb9e57fff14d76"
+EXPECTED_BASE="52ffeddf7825941db4851f59821a0032225b78ba"
 
 cd "$REPO_DIR"
 git config user.name 'j716f-ci'
 git config user.email 'ci@j716f.local'
 
-git fetch origin j716f-6.18.70-isning
-git checkout -B j716f-6.18.70-isning origin/j716f-6.18.70-isning
+git fetch origin j716f-6.18.70
+git checkout -B j716f-6.18.70 origin/j716f-6.18.70
 
 head_sha="$(git rev-parse HEAD)"
 if [ "$head_sha" != "$EXPECTED_BASE" ]; then
-  echo "error: unexpected j716f-6.18.70-isning base $head_sha (expected $EXPECTED_BASE)" >&2
+  echo "error: unexpected j716f-6.18.70 base $head_sha (expected $EXPECTED_BASE)" >&2
   exit 1
 fi
 
-echo "building J716F clean android17-6.18.70 + isning 6.18 port at $head_sha"
+echo "building J716F 6.18.70 boot22 USB peripheral/ADB kernel at $head_sha"
 
 source "$CI_DIR/ci/setup.sh"
-BUILD_MODE=fast ./build-isning.sh
+OPLUS_TARGET=j716f BUILD_MODE=fast ./build.sh core --single-dtb

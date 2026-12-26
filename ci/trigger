@@ -1,1 +1,1 @@
-run isning-2: clean AOSP 6.18.70 + isning series, WERROR disabled for bring-up
+run boot22: j716f-6.18.70 52ffeddf standard DWC3 peripheral/USB ADB, no display changes

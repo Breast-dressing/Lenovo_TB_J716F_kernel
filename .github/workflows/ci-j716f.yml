@@ -21,7 +21,7 @@ jobs:
       - name: Checkout J716F target
         uses: actions/checkout@v4
         with:
-          ref: j716f-6.18.70-isning
+          ref: j716f-6.18.70
           path: target
           fetch-depth: 0
           persist-credentials: true

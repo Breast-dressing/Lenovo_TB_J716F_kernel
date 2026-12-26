@@ -16,7 +16,7 @@ CORE_RUN_ID="${CORE_RUN_ID:-51558785625}"
 SHELL_RELEASE_ID="${SHELL_RELEASE_ID:-495947870}"
 SHELL_ASSET_NAME="j716f-stock-boot-shell.tar.gz"
 SHELL_SHA256="b93baa5df329477aee3849fd82008ee210b472885dbad3a2b0fb0fb880bb0ea0"
-TARGET_BRANCH="j716f-6.18.70-isning"
+TARGET_BRANCH="j716f-6.18.70"
 
 cd "$REPO_DIR"
 git config user.name 'j716f-ci'
@@ -65,11 +65,6 @@ if [ -z "$image" ]; then
   echo "error: Image not found in j716f-61870-core artifact" >&2
   exit 1
 fi
-dtb="$(find /tmp/j716f-core -type f -name 'sm8250-lenovo-j716f.dtb' -print -quit)"
-if [ -z "$dtb" ]; then
-  echo "error: sm8250-lenovo-j716f.dtb not found in j716f-61870-core artifact" >&2
-  exit 1
-fi
 
 mkdir -p out/boot
 pack_args=()
@@ -85,14 +80,12 @@ fi
 python3 tools/sm8250/pack_j716f_boot.py \
   --shell-dir /tmp/j716f-shell/j716f-stock-boot-shell \
   --kernel-image "$image" \
-  --dtb-file "$dtb" \
   "${pack_args[@]}" \
   --out out/boot/j716f-61870-boot.img
 test "$(stat -c%s out/boot/j716f-61870-boot.img)" = 100663296
 
 sha256sum out/boot/j716f-61870-boot.img > out/boot/SHA256SUMS
 kernel_sha256="$(sha256sum "$image" | cut -d' ' -f1)"
-dtbsha256="$(sha256sum "$dtb" | cut -d' ' -f1)"
 boot_sha256="$(cut -d' ' -f1 out/boot/SHA256SUMS)"
 {
   echo "J716F 6.18.70 boot image"
@@ -105,7 +98,6 @@ boot_sha256="$(cut -d' ' -f1 out/boot/SHA256SUMS)"
   echo "cmdline_prefix=$CMDLINE_PREFIX"
   echo "cmdline_drop=$CMDLINE_DROP"
   echo "kernel_image_sha256=$kernel_sha256"
-  echo "dtb_sha256=$dtbsha256"
   echo "boot_sha256=$boot_sha256"
 } > out/boot/BUILD-INFO.txt
 
