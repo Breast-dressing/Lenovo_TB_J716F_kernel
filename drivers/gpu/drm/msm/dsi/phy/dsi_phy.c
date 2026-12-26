@@ -766,24 +766,14 @@ int msm_dsi_phy_enable(struct msm_dsi_phy *phy,
 	       sizeof(*shared_timings));
 
 	/*
-	 * Resetting DSI PHY silently changes its PLL registers to reset status,
-	 * which will confuse clock driver and result in wrong output rate of
-	 * link clocks. Restore PLL status if its PLL is being used as clock
-	 * source.
-	 *
-	 * The bonded slave PHY must also have its state restored. Previously,
-	 * the slave was skipped under the assumption that it runs off the
-	 * master's PLL and has no post-dividers to restore. However, this
-	 * leaves the slave's CLK_CFG0 post-dividers at their reset values
-	 * while the master's are programmed, causing asymmetry:
-	 *
-	 *   dsi0 CLK_CFG0=0x61 -> bit_clk_div 1, pix_clk_div 6
-	 *   dsi1 CLK_CFG0=0xf1 -> bit_clk_div 1, pix_clk_div 15
-	 *
-	 * dsi_pll_7nm_vco_prepare() now starts the slave's own PLL as well,
-	 * so restoring its state here gives the two links matching post-dividers.
+	 * Resetting the DSI PHY silently changes its PLL registers to reset
+	 * status, which would confuse the clock driver and produce the wrong
+	 * link clock rate.  Restore the master's PLL state.  The bonded slave
+	 * runs from the shared PLL and has both CLK_CFG0 and CLK_CFG1 mirrored
+	 * onto it by dsi_pll_7nm_vco_prepare(), so skip the slave here (as the
+	 * 6.18 J716F port does).
 	 */
-	{
+	if (phy->usecase != MSM_DSI_PHY_SLAVE) {
 		ret = msm_dsi_phy_pll_restore_state(phy);
 		if (ret) {
 			DRM_DEV_ERROR(dev, "%s: failed to restore phy state, %d\n",
