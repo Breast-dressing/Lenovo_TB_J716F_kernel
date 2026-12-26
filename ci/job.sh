@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 CI_DIR="${CI_DIR:-$ROOT}"
 REPO_DIR="${REPO_DIR:-$ROOT/target}"
-EXPECTED_BASE="52ffeddf7825941db4851f59821a0032225b78ba"
+EXPECTED_BASE="a5064fb8562bf69bddbd0b7d7cc21170d90f0a85"
 
 cd "$REPO_DIR"
 git config user.name 'j716f-ci'
@@ -19,7 +19,7 @@ if [ "$head_sha" != "$EXPECTED_BASE" ]; then
   exit 1
 fi
 
-echo "building J716F 6.18.70 boot22 USB peripheral/ADB kernel at $head_sha"
+echo "building J716F 6.18.70 boot23 4.19.325 SDE command-mode tearcheck at $head_sha"
 
 source "$CI_DIR/ci/setup.sh"
 OPLUS_TARGET=j716f BUILD_MODE=fast ./build.sh core --single-dtb

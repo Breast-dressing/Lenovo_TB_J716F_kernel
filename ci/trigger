@@ -1,1 +1,1 @@
-run boot22: j716f-6.18.70 52ffeddf standard DWC3 peripheral/USB ADB, no display changes
+run boot23: j716f-6.18.70 a5064fb8562b 4.19.325 SDE command-mode tearcheck (hw_vsync_mode=0, sync_cfg_height=0xFFF0, wr_ptr_irq=1); USB/ADB preserved
